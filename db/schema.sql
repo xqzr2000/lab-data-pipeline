@@ -1,0 +1,3 @@
+-- LIMS-like schema for lab-data-pipeline.
+-- Loaded automatically when the Postgres container starts for the first time.
+-- Tables are designed in roadmap step 1; this file is intentionally empty until then.
