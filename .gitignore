@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Environment and secrets
+.env
+.env.*
+
+# Generated data (regenerate with labpipe.synth)
+data/
+output/
+
+# Safety net: never commit real lab material.
+# Spreadsheets and macro workbooks
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+*.xla
+*.xlam
+*.bas
+*.frm
+*.cls
+# Databases and exports
+*.mdb
+*.accdb
+*.bak
+*.dump
+# Instrument data
+*.D/
+*.d/
+*.ms
+*.raw
+*.wiff
+*.wiff2
+*.mzML
+*.cdf
