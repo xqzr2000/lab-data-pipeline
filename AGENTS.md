@@ -4,7 +4,7 @@ Start by reading [`agent-handoff/HANDOFF.md`](agent-handoff/HANDOFF.md) and [`do
 
 ## Who we are
 
-We are Russell working with a team of agents. **Claude and Antigravity do the current work**; Codex and others have helped or may join. Russell owns the direction, privacy boundaries, domain decisions, and every PR review and merge; agents help plan, implement, test, and verify. The README says once that agents write most of the code. That is enough: don't track who did what in commits, PRs or docs.
+We are Russell working with a team of agents. **Claude and Antigravity do the current work**; Codex and others have helped or may join. Russell owns the direction, privacy boundaries, domain decisions, and every PR review and merge; agents help plan, implement, test, and verify. Russell's GitHub homepage says that agents write most of the code, and the README links to it. That is enough: don't track who did what in commits, PRs or docs.
 
 The README is for anyone who works with lab data. Keep it neutral and about the project, and name no organization as its audience; Russell's background is on his GitHub homepage. Say "I" for his decisions, and claim only what works today. Plans go in `docs/roadmap.md`.
 

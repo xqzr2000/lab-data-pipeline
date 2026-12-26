@@ -18,7 +18,7 @@ is **less than 0.010 mg/L**. The Health Canada limit is **0.005 mg/L**. Is the w
 | Can the result be read? | Yes. The sample ID, number and unit are valid. Rows that fail go to a quarantine queue with a reason. | [`ingest.py`](src/labpipe/pipeline/ingest.py) |
 | Was the batch in control? | Yes. Lead's blank, control sample and the calibration checks around this sample all passed. | [`batch_qc.py`](src/labpipe/analysis/batch_qc.py) |
 | Which limit applies? | The drinking-water limit. A river sample wouldn't be compared with it. | [`guidelines.py`](src/labpipe/pipeline/guidelines.py) |
-| Could the test see low enough? | **No.** The sample was diluted 20 times, so the test could only detect lead above 0.010, twice the limit. | [Decision 3](docs/decisions.md) |
+| Could the test see low enough? | **No.** The sample was diluted 20 times, so the test could only detect lead above 0.010, twice the limit. | [Decision 3](docs/decisions.md#3-three-valued-guideline-compliance-true--false--null-for-elevated-lors) |
 | How is it reported? | As **inconclusive**, not as a pass. It gets a warning, and the report counts it separately. | [SQL views](db/schema.sql) |
 | Was it on time? | Yes: 16 hours, against a 24-hour target. | [SQL views](db/schema.sql) |
 
@@ -26,20 +26,22 @@ The answer is "we can't tell from this test", and the report says so.
 
 ## What it covers
 
-| Lab data work | In this project |
+| What the pipeline does | How |
 |---|---|
-| Test and validate lab systems | 50 automated tests, run on every change, including missing IDs, wrong units, duplicates and failed quality checks |
-| Extract, clean and document data with SQL | Raw, validated and reporting layers in PostgreSQL, with rules enforced by the database |
-| Advise on data quality and limitations | Inconclusive results, missing quality checks and quarantined rows are all visible in the report |
-| Build reports for decisions | SQL views for compliance, data problems, turnaround time and reruns, plus a generated report |
-| Protect privacy | Groups with fewer than five results are hidden. No personal or clinical data is used |
+| Cleans and stores results in layers | Raw, validated and reporting layers in PostgreSQL, with rules enforced by the database |
+| Shows data quality and limitations | Inconclusive results, missing quality checks and quarantined rows are all visible in the report |
+| Produces reports for decisions | SQL views for compliance, data problems, turnaround time and reruns, plus a generated report |
+| Protects privacy | The compliance table hides groups with fewer than five results. No personal or clinical data is used |
+| Tests itself on every change | 50 automated tests, including missing IDs, wrong units, duplicates and failed quality checks |
 
 ## Where it stands
 
 - **Working:** the full path from raw rows to report, on synthetic data with deliberate errors. A
-  failed quality check holds only the results it affects ([decision 8](docs/decisions.md)).
+  failed quality check holds only the results it affects ([decision 8](docs/decisions.md#8-a-failed-qc-check-holds-only-the-results-it-affects)).
 - **Next:** let a reviewer rerun or release held results, with a record of who, when and why. Then
   load a real BC water-quality download.
+- **Known gaps:** loading the same data twice doubles the results, and a result of `NaN` or `Infinity`
+  stops the whole load. Both are on the list to fix.
 - **Not covered:** patient data, a commercial lab information system, or a Power BI dashboard.
 
 The [roadmap](docs/roadmap.md) has the full plan.
@@ -57,8 +59,8 @@ The test results are synthetic, with errors added on purpose. The limits and met
 are published:
 
 - **Drinking-water limits:** Health Canada, [Guidelines for Canadian Drinking Water Quality](https://www.canada.ca/en/health-canada/services/environmental-workplace-health/reports-publications/water-quality/guidelines-canadian-drinking-water-quality-summary-table.html), December 2025
-- **Test methods:** US EPA [200.8](https://www.epa.gov/homeland-security-research/epa-method-2008-determination-trace-elements-waters-and-wastes) (arsenic, lead, manganese), [200.7](https://www.epa.gov/sites/default/files/2015-08/documents/method_200-7_rev_4-4_1994.pdf) (copper, iron) and [300.0](https://www.epa.gov/cwa-methods/approved-cwa-test-methods-inorganic-non-metals) (nitrate)
-- **Next, real BC data:** the province's [Environmental Monitoring Data System](https://www2.gov.bc.ca/gov/content/environment/research-monitoring-reporting/monitoring/environmental-monitoring-data-system), under the [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61)
+- **Test methods:** US EPA [200.8](https://www.epa.gov/homeland-security-research/epa-method-2008-determination-trace-elements-waters-and-wastes) (arsenic, lead, manganese), [200.7](https://www.epa.gov/sites/default/files/2015-08/documents/method_200-7_rev_4-4_1994.pdf) (copper, iron) and [300.0](https://www.epa.gov/sites/default/files/2015-08/documents/method_300-0_rev_2-1_1993.pdf) (nitrate)
+- **Planned, real BC data:** [results from the province's Environmental Monitoring Data System](https://catalogue.data.gov.bc.ca/dataset/bc-environmental-monitoring-data-system-results), under the [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61)
 
 Nothing here is proprietary or confidential.
 
@@ -80,7 +82,6 @@ DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v
 DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run python -m labpipe.report.cli --reset-schema
 ```
 
-To run against a BC EMS / EnMoDs water-quality CSV export instead of the seeded synthetic generator,
-pass `--bc-ems-csv path/to/export.csv` and `--source-license` (see `tests/fixtures/bc_ems_sample.csv`
-for the expected column structure; that file is made up). Batch QC, turnaround, region and matrix
-stay empty unless the file states them.
+**BC data (in progress):** `--bc-ems-csv` loads a CSV laid out like the made-up
+[sample file](tests/fixtures/bc_ems_sample.csv). It can't read the province's own downloads yet,
+because their dates and column names differ.
