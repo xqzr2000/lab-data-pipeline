@@ -26,7 +26,7 @@ A reviewer can order a rerun, or release a held result with a flag and a written
 
 ## After that, in order
 
-Before any sample report goes in `docs/`, agree its design with Russell. It should differ from any real lab's report and still read as realistic. Once agreed, save one generated report and link it from the README.
+The generated report stays as it is for now: compliance and lab operations in one file. That is temporary. Build the pipeline further before redesigning it, and agree the design with Russell before saving a sample in `docs/` and linking it from the README. It should differ from any real lab's report and still read as realistic.
 
 1. **Harden ingest,** with a failing test first for each: quarantine a `<` value that disagrees with its LOR field; quarantine `NaN` and `Infinity` instead of aborting the load; make reloading the same file safe.
 2. **Load a real BC Data Catalogue export.** The adapter can't read one yet: old EMS files write dates as `20250416110000`, and EnMoDS files, which replaced them in 2026, use other column names (`Location_ID`, `Observed_Date_Time`, `Observed_Property_Name`, `Result_Value`; see `bcgov/renmods`). Then load it with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
