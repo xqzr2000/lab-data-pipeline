@@ -16,7 +16,7 @@ is **less than 0.010 mg/L**. The Health Canada limit is **0.005 mg/L**. Is the w
 | Question | What the pipeline finds | Where |
 |---|---|---|
 | Can the result be read? | Yes. The sample ID, number and unit are valid. Rows that fail go to a quarantine queue with a reason. | [`ingest.py`](src/labpipe/pipeline/ingest.py) |
-| Was the batch in control? | Yes. The batch is marked as passing its quality checks. | [`qc_rules.py`](src/labpipe/analysis/qc_rules.py) |
+| Was the batch in control? | Yes. Lead's blank, control sample and the calibration checks around this sample all passed. | [`batch_qc.py`](src/labpipe/analysis/batch_qc.py) |
 | Which limit applies? | The drinking-water limit. A river sample wouldn't be compared with it. | [`guidelines.py`](src/labpipe/pipeline/guidelines.py) |
 | Could the test see low enough? | **No.** The sample was diluted 20 times, so the test could only detect lead above 0.010, twice the limit. | [Decision 3](docs/decisions.md) |
 | How is it reported? | As **inconclusive**, not as a pass. It gets a warning, and the report counts it separately. | [SQL views](db/schema.sql) |
@@ -31,7 +31,7 @@ health authorities.
 
 | Task | In this project |
 |---|---|
-| Test and validate lab systems | 27 automated tests, run on every change, including missing IDs, wrong units, duplicates and a failed batch |
+| Test and validate lab systems | 50 automated tests, run on every change, including missing IDs, wrong units, duplicates and failed quality checks |
 | Extract, clean and document data with SQL | Raw, validated and reporting layers in PostgreSQL, with rules enforced by the database |
 | Advise on data quality and limitations | Inconclusive results, missing quality checks and quarantined rows are all visible in the report |
 | Build reports for decisions | SQL views for compliance, data problems, turnaround time and reruns, plus a generated report |
@@ -39,8 +39,9 @@ health authorities.
 
 ## Where it stands
 
-- **Working:** the full path from raw rows to report, on synthetic data with deliberate errors.
-- **Next:** calculate each batch's pass or fail from its quality checks (it's an input for now), then
+- **Working:** the full path from raw rows to report, on synthetic data with deliberate errors. A
+  failed quality check holds only the results it affects ([decision 8](docs/decisions.md)).
+- **Next:** let a reviewer rerun or release held results, with a record of who, when and why. Then
   load a real BC water-quality download.
 - **Not covered:** patient data, a commercial lab information system, or a Power BI dashboard.
 

@@ -11,6 +11,7 @@ class ReportSnapshot:
     ingest_batches: tuple[dict[str, Any], ...]
     compliance_rows: tuple[dict[str, Any], ...]
     quarantine_rows: tuple[dict[str, Any], ...]
+    batch_qc_rows: tuple[dict[str, Any], ...]
     tat_sla_rows: tuple[dict[str, Any], ...]
     rerun_attribution_rows: tuple[dict[str, Any], ...]
 
@@ -23,7 +24,7 @@ def _fetch_dicts(conn: Any, query: str) -> tuple[dict[str, Any], ...]:
 
 
 def fetch_report_snapshot(conn: Any) -> ReportSnapshot:
-    """Query ingest provenance and all four BI-ready reporting.* SQL views."""
+    """Query ingest provenance and all five BI-ready reporting.* SQL views."""
     ingest_batches = _fetch_dicts(
         conn,
         """
@@ -55,6 +56,15 @@ def fetch_report_snapshot(conn: Any) -> ReportSnapshot:
         ORDER BY severity DESC, total_items DESC, reason_code;
         """,
     )
+    batch_qc_rows = _fetch_dicts(
+        conn,
+        """
+        SELECT batch_code, instrument_type, qc_status, checks_run, checks_failed,
+               failed_checks, results_released, results_flagged, results_held
+        FROM reporting.v_batch_qc
+        ORDER BY batch_code;
+        """,
+    )
     tat_sla_rows = _fetch_dicts(
         conn,
         """
@@ -81,6 +91,7 @@ def fetch_report_snapshot(conn: Any) -> ReportSnapshot:
         ingest_batches=ingest_batches,
         compliance_rows=compliance_rows,
         quarantine_rows=quarantine_rows,
+        batch_qc_rows=batch_qc_rows,
         tat_sla_rows=tat_sla_rows,
         rerun_attribution_rows=rerun_attribution_rows,
     )
@@ -193,7 +204,33 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
     lines.extend(
         [
             "",
-            "## 4. Lab Turnaround Time (TAT) & SLA Compliance (`reporting.v_lab_turnaround_sla`)",
+            "## 4. Batch QC (`reporting.v_batch_qc`)",
+            "",
+        ]
+    )
+
+    if not snapshot.batch_qc_rows:
+        lines.append("_No batch QC supplied._")
+    else:
+        lines.extend(
+            [
+                "Status is worked out from each batch's own checks. A failed check affects only the results it covers.",
+                "",
+                "| Batch | Instrument | Status | Checks Failed | Which | Released | Flagged | Held |",
+                "| --- | --- | --- | ---: | --- | ---: | ---: | ---: |",
+            ]
+        )
+        for b in snapshot.batch_qc_rows:
+            lines.append(
+                f"| `{b['batch_code']}` | {b['instrument_type']} | `{b['qc_status']}` | "
+                f"{b['checks_failed']} of {b['checks_run']} | {_fmt(b['failed_checks'])} | "
+                f"{b['results_released']} | {b['results_flagged']} | {b['results_held']} |"
+            )
+
+    lines.extend(
+        [
+            "",
+            "## 5. Lab Turnaround Time (TAT) & SLA Compliance (`reporting.v_lab_turnaround_sla`)",
             "",
         ]
     )
@@ -225,7 +262,7 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
     lines.extend(
         [
             "",
-            "## 5. Rerun Bottleneck Attribution (`reporting.v_rerun_bottleneck_attribution`)",
+            "## 6. Rerun Bottleneck Attribution (`reporting.v_rerun_bottleneck_attribution`)",
             "",
         ]
     )
@@ -252,12 +289,12 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
     lines.extend(
         [
             "",
-            "## 6. Governance & Scope Caveats",
+            "## 7. Governance & Scope Caveats",
             "",
             "- Regulatory thresholds are published Health Canada *Guidelines for Canadian Drinking Water Quality* (Dec 2025).",
             "- Batch QC records and turnaround times come only from the synthetic dataset. Imported public monitoring data has neither, and nothing is filled in for it. No proprietary or private clinical data is used.",
             "- A guideline is applied only when its matrix matches the sample's.",
-            "- Failed-QC batch results are held out of `reporting.v_compliance_summary` and tracked in `validated.quarantine_queue`.",
+            "- Results held by batch QC are kept out of `reporting.v_compliance_summary` and tracked in `validated.quarantine_queue`. Exceedance rates can shift until they are reviewed, because the counts are smaller.",
             "",
         ]
     )

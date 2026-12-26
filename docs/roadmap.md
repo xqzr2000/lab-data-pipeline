@@ -51,7 +51,7 @@ The [README](../README.md) covers what works today.
    published Health Canada *Guidelines for Canadian Drinking Water Quality* thresholds.
 3. **Synthetic QC & lab operations (`synth/`):** generate realistic batch QC (blanks, ICV/CCV,
    LCS, MS/MSD, lab duplicates), dilution-driven LOR shifts, drift, transcription mismatches,
-   noisy reviewer flags, and realistic turnaround/rerun timestamps. *Not built yet: ICV, MS/MSD,
+   noisy reviewer flags, and realistic turnaround/rerun timestamps. *Not built yet:
    drift, transcription mismatches and noisy reviewer flags.* *(Raw GC-MS chromatogram /
    peak-picking simulation is intentionally deferred out of v1.)*
 4. **Validation & analysis (`pipeline/`, `analysis/`):** parse → validate → load/quarantine; apply
