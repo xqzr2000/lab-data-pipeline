@@ -1,6 +1,6 @@
 # Design decisions
 
-Engineering decisions I carried from 15 years in analytical laboratories into this public-health Python + PostgreSQL pipeline. Format per entry: **problem · options · chosen · why**.
+The main engineering decisions in this pipeline. Format per entry: **problem · options · chosen · why**.
 
 ---
 

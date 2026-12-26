@@ -1,60 +1,58 @@
 # Lab data pipeline
 
-**From raw lab results to decisions people can trust, in Python and PostgreSQL.**
-
-I'm Russell. I bring 15 years of analytical-lab experience: reviewing instrument data, checking batch
-quality control, comparing results with regulations, and automating that work with VBA and SQL. This
-project puts that experience into a tested pipeline for public-health water data.
+A Python and PostgreSQL pipeline that takes water-test results from raw records to a compliance and
+turnaround report. It checks each result, sets problems aside with a reason, and keeps a record of
+what was decided and why.
 
 **Start here:** [walkthrough notebook](notebooks/01_v1_walkthrough.ipynb) ·
 [design decisions](docs/decisions.md) · [architecture](docs/architecture.md) ·
 [glossary](docs/glossary.md) for non-chemists
 
-## What I bring on day one
+## Following one result
 
-| From 15 years in the lab | Where to see it here |
+Sample `BC-DW-0008` is a rush drinking-water sample from the project's synthetic data. Its lead result
+is **less than 0.010 mg/L**. The Health Canada limit is **0.005 mg/L**. Is the water within the limit?
+
+| Question | What the pipeline finds | Where |
+|---|---|---|
+| Can the result be read? | Yes. The sample ID, number and unit are valid. Rows that fail go to a quarantine queue with a reason. | [`ingest.py`](src/labpipe/pipeline/ingest.py) |
+| Was the batch in control? | Yes. The batch is marked as passing its quality checks. | [`qc_rules.py`](src/labpipe/analysis/qc_rules.py) |
+| Which limit applies? | The drinking-water limit. A river sample wouldn't be compared with it. | [`guidelines.py`](src/labpipe/pipeline/guidelines.py) |
+| Could the test see low enough? | **No.** The sample was diluted 20 times, so the test could only detect lead above 0.010, twice the limit. | [Decision 3](docs/decisions.md) |
+| How is it reported? | As **inconclusive**, not as a pass. It gets a warning, and the report counts it separately. | [SQL views](db/schema.sql) |
+| Was it on time? | Yes: 16 hours, against a 24-hour target. | [SQL views](db/schema.sql) |
+
+The answer is "we can't tell from this test", and the report says so.
+
+## How this relates to health authority work
+
+The tasks below come from public job descriptions for lab information system and data analysts at BC
+health authorities.
+
+| Task | In this project |
 |---|---|
-| **Knowing when a QC result means something.** Near the detection limit, a percent difference between duplicates fails good data, so the rule has to change. | [Decision 2](docs/decisions.md), [`qc_rules.py`](src/labpipe/analysis/qc_rules.py) |
-| **Reading detection limits correctly.** "Not detected" isn't the same as "safe" when the test couldn't see low enough. | [Decision 3](docs/decisions.md), [`qc_rules.py`](src/labpipe/analysis/qc_rules.py) |
-| **Comparing results with regulations.** The right limit, in the right unit, for the right kind of sample. | [`guidelines.py`](src/labpipe/pipeline/guidelines.py), [Decision 7](docs/decisions.md) |
-| **Protecting data quality.** Bad rows are set aside with a reason, not dropped or guessed at. | [Decision 4](docs/decisions.md), [`ingest.py`](src/labpipe/pipeline/ingest.py) |
-| **Seeing where lab work gets stuck.** Turnaround time split into analysis, review and release, with the cost of reruns. | [SQL views](db/schema.sql), [walkthrough](notebooks/01_v1_walkthrough.ipynb) |
-
-**One example.** The drinking-water limit for lead is 0.005 mg/L. A diluted sample comes back as
-"less than 0.010". Counting that as a pass would be wrong, because the test couldn't have seen a
-result just over the limit. The pipeline marks it *inconclusive* and flags it for follow-up.
-
-## What it does
-
-```mermaid
-flowchart LR
-    A[Lab or monitoring results] --> B[raw<br/>stored before any checks]
-    B --> C{Checks}
-    C -->|valid| D[validated<br/>units, detection limits, guidelines]
-    C -->|problem| E[quarantine<br/>with a reason]
-    D --> F[reporting<br/>SQL views]
-    E --> F
-    F --> G[Compliance and<br/>turnaround report]
-```
-
-Built with PostgreSQL 16, Python, SQL views ready for BI tools, automated tests on every change, and
-an audit log of each load.
+| Test and validate lab systems | 27 automated tests, run on every change, including missing IDs, wrong units, duplicates and a failed batch |
+| Extract, clean and document data with SQL | Raw, validated and reporting layers in PostgreSQL, with rules enforced by the database |
+| Advise on data quality and limitations | Inconclusive results, missing quality checks and quarantined rows are all visible in the report |
+| Build reports for decisions | SQL views for compliance, data problems, turnaround time and reruns, plus a generated report |
+| Protect privacy | Groups with fewer than five results are hidden. No personal or clinical data is used |
 
 ## Where it stands
 
-- **Works today:** the full path from raw rows to report, on made-up lab data with deliberate errors,
-  against published Health Canada drinking-water guidelines.
-- **Next:** calculate each batch's pass or fail from its QC checks (it's an input for now), then load
-  a real BC water-quality download.
-- **Later:** compare machine learning with fixed QC rules. See the [roadmap](docs/roadmap.md).
+- **Working:** the full path from raw rows to report, on synthetic data with deliberate errors.
+- **Next:** calculate each batch's pass or fail from its quality checks (it's an input for now), then
+  load a real BC water-quality download.
+- **Not covered:** patient data, a commercial lab information system, or a Power BI dashboard.
+
+The [roadmap](docs/roadmap.md) has the full plan.
 
 ## How it's built
 
 I set the direction, make the lab and data decisions, and approve every change. AI coding agents
-write most of the code under that direction, and automated tests check it.
+write most of the code. Everything comes from public methods, public guidelines and synthetic data,
+with no proprietary or confidential material.
 
-Everything is written from scratch from public methods, public guidelines and synthetic data. It
-contains no proprietary, confidential or clinical information.
+My background and other projects are on [my GitHub homepage](https://github.com/xqzr2000).
 
 ## Getting started
 

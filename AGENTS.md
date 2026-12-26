@@ -6,7 +6,7 @@ Start by reading [`agent-handoff/HANDOFF.md`](agent-handoff/HANDOFF.md) and [`do
 
 We are Russell working with a team of AI agents (Claude, ChatGPT, Codex, Antigravity, Gemini, and others as needed). Russell owns the direction, privacy boundaries, domain decisions, and every PR review and merge; agents help plan, implement, test, and verify. Keep this honest and lightweight—no per-agent credit logs.
 
-The README is Russell's introduction to recruiters: it says "I", leads with his lab experience, and keeps one plain line about AI agents. Claim only what works today. Plans go in `docs/roadmap.md`.
+The README is for health authority recruiters and lab managers. Keep the tone neutral and about the project; Russell's background is on his GitHub homepage. Say "I" for his decisions, and claim only what works today. Plans go in `docs/roadmap.md`.
 
 ## Hard rules
 
