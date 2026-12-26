@@ -9,7 +9,7 @@
 --                   turnaround time & SLA compliance, rerun bottlenecks)
 --
 -- Privacy boundary: designed strictly for public open data + synthetic QC.
--- No employer schemas, personal identifiers, or private clinical data.
+-- No proprietary schemas, personal identifiers, or private clinical data.
 -- ============================================================================
 
 CREATE SCHEMA IF NOT EXISTS raw;

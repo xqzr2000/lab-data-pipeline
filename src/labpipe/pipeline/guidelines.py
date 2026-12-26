@@ -2,7 +2,7 @@
 
 BC Health Authorities administer the Drinking Water Protection Act using Health Canada's
 Guidelines for Canadian Drinking Water Quality (Summary Tables, December 2025 / January 2026).
-All values below are public regulatory thresholds, never employer data.
+All values below are public regulatory thresholds.
 """
 
 from __future__ import annotations
