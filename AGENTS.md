@@ -1,10 +1,12 @@
 # Working in lab-data-pipeline
 
-Start by reading [`agent-handoff/HANDOFF.md`](agent-handoff/HANDOFF.md) and the roadmap in [`README.md`](README.md). Private planning notes are in `jack-knows-it-all/plans/lab-data-pipeline/` (private repo); keep hiring and portfolio planning there, not here. Check live `main` and open PRs before relying on any recorded SHA.
+Start by reading [`agent-handoff/HANDOFF.md`](agent-handoff/HANDOFF.md) and [`docs/roadmap.md`](docs/roadmap.md). Private planning notes are in `jack-knows-it-all/plans/lab-data-pipeline/` (private repo); keep hiring and portfolio planning there, not here. Check live `main` and open PRs before relying on any recorded SHA.
 
 ## Who we are
 
 We are Russell working with a team of AI agents (Claude, ChatGPT, Codex, Antigravity, Gemini, and others as needed). Russell owns the direction, privacy boundaries, domain decisions, and every PR review and merge; agents help plan, implement, test, and verify. Keep this honest and lightweight—no per-agent credit logs.
+
+The README is Russell's introduction to recruiters: it says "I", leads with his lab experience, and keeps one plain line about AI agents. Claim only what works today. Plans go in `docs/roadmap.md`.
 
 ## Hard rules
 
