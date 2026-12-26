@@ -2,7 +2,7 @@
 
 Produces reproducible raw monitoring rows, analytical batches, QC controls, and
 lab turnaround timestamps modeled on Health Canada Drinking Water Quality Guidelines
-and BC public water-monitoring structure. Explicitly synthetic—no employer or real
+and BC public water-monitoring structure. Explicitly synthetic—no real
 clinical/client data.
 """
 
