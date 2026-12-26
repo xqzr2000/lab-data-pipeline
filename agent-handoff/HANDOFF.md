@@ -13,7 +13,7 @@ The scope covers the whole path in three steps:
 2. **Screen & test:** choose a safe dilution, then run the test and its quality checks
 3. **Review & report:** decide on held results, then report
 
-Readers should learn that the whole scope is being considered, while this repo shows only part of it in detail. Which part is still open.
+Readers should learn that the whole scope is being considered, while this repo shows only part of it in detail. The tests shown in detail are metals and nitrate in drinking water. Other choices are still open.
 
 **How to help**
 
