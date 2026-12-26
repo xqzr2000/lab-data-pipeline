@@ -19,28 +19,30 @@ What still carries over from 15 years in analytical laboratories is the domain j
 ## 2. Privacy & open-data boundary
 
 - **No employer code, schemas, data, names, or internal documents**—ever.
-- **Public data first, synthetic QC second.** Anchor the pipeline on 100% public, license-cleared Canadian/BC open datasets (candidates to verify before v1: BC Open Data Environmental Monitoring System water-quality records, public Health Canada drinking-water guidelines, or public health/lab monitoring datasets), combined with a synthetic LIMS/batch-QC layer built from public standard methods.
-- Because nothing depends on confidential history, the repository can safely move from private to public once v1 is tested and passes a privacy review.
+- **Public data first, synthetic QC & operations second.** Anchor the pipeline on 100% public, license-cleared Canadian/BC open datasets—specifically B.C. Environmental Monitoring System / EnMoDs water-quality results (Open Government Licence – British Columbia) and Health Canada's *Guidelines for Canadian Drinking Water Quality* (which BC Health Authorities apply under the *Drinking Water Protection Act*)—paired with a synthetic LIMS batch-QC and lab-timestamp layer built from public standard methods.
+- The repository is **public** from the start of v1 under these strict ground rules.
 
 ## 3. Execution sequence (measure first, then build)
 
 ### Step 0 · Measure what BC Health Authorities actually ask for (`russells-scout`)
 
-Before locking in every technical detail here, use [russells-scout](https://github.com/xqzr2000/russells-scout) to measure the local market:
+Before locking in every downstream feature, use [russells-scout](https://github.com/xqzr2000/russells-scout) to measure the local market:
 
 - Add job-description adapters for BC Health Authorities (PHSA, VCH, Fraser Health, etc.) in Scout so their postings move out of the "no description" bucket.
-- Use Scout's Phase 5 requirements report to record what local health-authority data roles actually require: SQL patterns, Python/R expectations, BI/reporting layers (e.g., Power BI/Tableau vs. programmatic reports), data governance/privacy, and how years of experience are phrased.
-- Adjust the v1–v3 scope below based on that evidence rather than guessing.
+- Use Scout's Phase 5 requirements report to record what local health-authority data roles actually require (SQL patterns, BI/reporting layers, governance/privacy, Python/R expectations) and distill **aggregate themes only** (never raw postings) into `lab-data-pipeline`.
 
-### Step 1 · v1: Public data + LIMS/QC pipeline & compliance reporting
+### Step 1 · v1: Public data + LIMS/QC pipeline + Operational Decision Support
 
-Build an end-to-end, reproducible, tested pipeline in Python and PostgreSQL:
+Build an end-to-end, reproducible, tested pipeline in Python and PostgreSQL across **three schemas (`raw` → `validated` → `reporting`)**:
 
-1. **Public dataset + public guidelines ingestion:** download/load verified public BC/Canadian monitoring data and published regulatory thresholds (e.g., Health Canada drinking-water guidelines, BC CSR / water-quality guidelines) with explicit provenance and checksums.
-2. **LIMS-like relational schema (`db/schema.sql`):** samples, requested analyses, required LORs, batches, QC controls, analytical results, qualifiers (`<LOR`, flags), reviewer decisions, and an audit trail.
-3. **Synthetic QC & imperfection layer (`src/labpipe/synth/`):** generate realistic batch QC (calibration checks, blanks, LCS, MS/MSD, lab duplicates), interference/dilution-driven LOR shifts, drift, transcription mismatches, and noisy reviewer flags.
-4. **Validation, QC & decision rules (`pipeline/`, `analysis/`):** parse → validate → load; apply batch QC checks, the duplicate rule (RPD well above LOR; absolute multiple of LOR near it), per-cell LOR adequacy checks (*is the reported LOR low enough to judge compliance against this guideline?*), and regulatory exceedance flags.
-5. **Decision-support report (`report/`) & walkthrough notebook:** produce an auditable summary for non-chemist/public-health stakeholders showing compliance status, QC pass/fail, censored-data summaries, and caveats—reproducible via `uv run pytest` and a clean notebook.
+1. **PostgreSQL schema & BI-ready views (`db/schema.sql`):**
+   - `raw`: immutable ingest batches (`file_sha256`, license/provenance, `rule_version`) and staged raw rows so nothing is silently coerced or lost.
+   - `validated`: published regulatory guidelines, analytical batches, samples with lifecycle timestamps (`collected_at → received_at → analyzed_at → reviewed_at → released_at`, priority, SLA hours, reruns), QC controls (blanks, ICV/CCV, LCS, MS/MSD, lab duplicates, CRM), normalized analytical results (`<LOR` flags, shifting LORs, LOR adequacy), a **quarantine / exception queue** with plain-English reason codes, and an immutable **audit log**.
+   - `reporting`: BI-ready Decision Support SQL views covering regulatory exceedances & `<LOR` adequacy (with FIPPA-style small-cell suppression flags for `n < 5`), quarantine/QC failure backlogs, **lab Turnaround Time (TAT) & SLA compliance** (median/p90 hours split across analytical time vs. review wait vs. release lag), and **rerun bottleneck attribution**.
+2. **Public dataset + public guidelines ingestion (`pipeline/`):** load verified public BC/Canadian water-quality data and published Health Canada MAC/AO thresholds with provenance and checksums.
+3. **Synthetic batch-QC & operational imperfection layer (`src/labpipe/synth/`):** generate realistic batch QC, dilution-driven LOR shifts, drift, transcription mismatches, noisy reviewer flags, and realistic lab turnaround/rerun timestamps. *(Scope decision 2026-12-25: raw GC-MS chromatogram / peak-picking signal simulation is intentionally dropped from v1 so effort stays focused on SQL modeling, data quality, governance, and operational analytics.)*
+4. **Validation, QC & decision rules (`pipeline/`, `analysis/`):** parse → validate → load (routing bad rows to `validated.quarantine_queue`); apply batch QC checks, the duplicate rule (RPD well above LOR; absolute multiple of LOR near it), per-cell LOR adequacy checks, and exceedance flags.
+5. **Decision-support report (`report/`) & walkthrough notebook:** produce an auditable summary for public-health and lab-operations stakeholders, reproducible via `uv run pytest` and a clean notebook.
 
 ### Step 2 · v2: Regulated ML & governance comparison
 
