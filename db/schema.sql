@@ -90,6 +90,8 @@ CREATE TABLE IF NOT EXISTS validated.analytical_batches (
     CHECK (run_completed_at IS NULL OR run_completed_at >= run_started_at)
 );
 
+-- received_at and sla_hours are NULL for public monitoring data, which doesn't
+-- publish lab turnaround. Such samples never reach the turnaround views.
 CREATE TABLE IF NOT EXISTS validated.samples (
     sample_id     BIGSERIAL PRIMARY KEY,
     sample_code   TEXT NOT NULL UNIQUE,
@@ -102,15 +104,16 @@ CREATE TABLE IF NOT EXISTS validated.samples (
                   )),
     priority      TEXT NOT NULL DEFAULT 'standard'
                   CHECK (priority IN ('standard', 'rush', 'stat')),
-    sla_hours     NUMERIC(8, 2) NOT NULL CHECK (sla_hours > 0),
+    sla_hours     NUMERIC(8, 2) CHECK (sla_hours > 0),
     collected_at  TIMESTAMPTZ NOT NULL,
-    received_at   TIMESTAMPTZ NOT NULL,
+    received_at   TIMESTAMPTZ,
     analyzed_at   TIMESTAMPTZ,
     reviewed_at   TIMESTAMPTZ,
     released_at   TIMESTAMPTZ,
     rerun_count   INTEGER NOT NULL DEFAULT 0 CHECK (rerun_count >= 0),
     CHECK (received_at >= collected_at),
-    CHECK (analyzed_at IS NULL OR analyzed_at >= received_at),
+    CHECK (analyzed_at IS NULL OR (received_at IS NOT NULL AND analyzed_at >= received_at)),
+    CHECK (released_at IS NULL OR sla_hours IS NOT NULL),
     CHECK (reviewed_at IS NULL OR (analyzed_at IS NOT NULL AND reviewed_at >= analyzed_at)),
     CHECK (released_at IS NULL OR (reviewed_at IS NOT NULL AND released_at >= reviewed_at))
 );
@@ -144,11 +147,14 @@ CREATE TABLE IF NOT EXISTS validated.qc_controls (
 -- Censored (<LOR) results enforce result_numeric IS NULL so downstream SQL
 -- aggregations cannot silently average a detection limit as a measured value.
 -- Three-valued exceeds_guideline: TRUE = exceedance, FALSE = compliant,
--- NULL = inconclusive (e.g., <LOR when reported_lor exceeds the guideline).
+-- NULL = inconclusive (e.g., <LOR when reported_lor exceeds the guideline), or
+-- no guideline applies (guideline_id IS NULL).
+-- batch_id and qc_pass are both NULL when the source supplies no batch QC:
+-- NULL means "not supplied", never "passed".
 CREATE TABLE IF NOT EXISTS validated.results (
     result_id         BIGSERIAL PRIMARY KEY,
     sample_id         BIGINT NOT NULL REFERENCES validated.samples(sample_id) ON DELETE CASCADE,
-    batch_id          BIGINT NOT NULL REFERENCES validated.analytical_batches(batch_id),
+    batch_id          BIGINT REFERENCES validated.analytical_batches(batch_id),
     ingest_id         BIGINT NOT NULL REFERENCES raw.ingest_batches(ingest_id),
     raw_row_id        BIGINT REFERENCES raw.incoming_results(raw_row_id),
     guideline_id      BIGINT REFERENCES validated.guidelines(guideline_id),
@@ -163,13 +169,14 @@ CREATE TABLE IF NOT EXISTS validated.results (
     qualifier_code    TEXT,
     lor_adequate      BOOLEAN NOT NULL,
     exceeds_guideline BOOLEAN,
-    qc_pass           BOOLEAN NOT NULL,
+    qc_pass           BOOLEAN,
     review_status     TEXT NOT NULL DEFAULT 'pending'
                       CHECK (review_status IN (
                           'pending', 'accepted', 'rejected',
                           'rerun_requested', 'dilute_requested'
                       )),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((batch_id IS NULL) = (qc_pass IS NULL)),
     CHECK (
         (is_non_detect = TRUE AND result_numeric IS NULL)
         OR (is_non_detect = FALSE AND result_numeric IS NOT NULL AND result_numeric >= 0)
@@ -254,13 +261,16 @@ WITH base AS (
         COUNT(*) FILTER (WHERE r.is_non_detect)::INTEGER AS raw_non_detect_count,
         COUNT(*) FILTER (WHERE NOT r.lor_adequate)::INTEGER AS raw_inadequate_lor_count,
         COUNT(*) FILTER (WHERE r.exceeds_guideline IS TRUE)::INTEGER AS raw_exceedance_count,
-        COUNT(*) FILTER (WHERE r.exceeds_guideline IS NULL)::INTEGER AS raw_inconclusive_count,
+        COUNT(*) FILTER (
+            WHERE r.exceeds_guideline IS NULL AND r.guideline_id IS NOT NULL
+        )::INTEGER AS raw_inconclusive_count,
+        COUNT(*) FILTER (WHERE r.qc_pass IS NULL)::INTEGER AS raw_qc_not_supplied_count,
         COUNT(*) FILTER (WHERE r.exceeds_guideline IS NOT NULL)::INTEGER AS raw_evaluable_count
     FROM validated.results r
     JOIN validated.samples s ON s.sample_id = r.sample_id
     LEFT JOIN validated.guidelines g ON g.guideline_id = r.guideline_id
     WHERE r.review_status = 'accepted'
-      AND r.qc_pass = TRUE
+      AND r.qc_pass IS DISTINCT FROM FALSE
     GROUP BY
         s.health_region,
         s.matrix,
@@ -289,7 +299,8 @@ SELECT
     CASE
         WHEN raw_count < 5 OR raw_evaluable_count = 0 THEN NULL
         ELSE ROUND((100.0 * raw_exceedance_count / raw_evaluable_count)::NUMERIC, 2)
-    END AS exceedance_rate_pct
+    END AS exceedance_rate_pct,
+    CASE WHEN raw_count < 5 THEN NULL ELSE raw_qc_not_supplied_count END AS qc_not_supplied_count
 FROM base;
 
 -- 3.2 Quarantine & data-quality exception backlog by reason and severity.

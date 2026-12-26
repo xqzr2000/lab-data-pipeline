@@ -122,9 +122,9 @@ class SyntheticSampleSpec:
     health_region: str
     matrix: str
     priority: str
-    sla_hours: Decimal
+    sla_hours: Decimal | None
     collected_at: datetime
-    received_at: datetime
+    received_at: datetime | None
     analyzed_at: datetime | None
     reviewed_at: datetime | None
     released_at: datetime | None
@@ -144,7 +144,7 @@ class RawResultRow:
     unit_raw: str | None
     collected_at_raw: str | None
     method_raw: str | None
-    batch_code: str
+    batch_code: str | None  # None = source supplies no batch QC
     dilution_factor: Decimal = Decimal("1.0")
 
 

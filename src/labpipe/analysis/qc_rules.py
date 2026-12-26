@@ -28,6 +28,11 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], Decimal] = {
 }
 
 
+def unit_factor(unit: str, target: str) -> Decimal | None:
+    """Multiplier that converts unit to target, or None if they are incompatible."""
+    return _UNIT_CONVERSIONS.get((unit, target))
+
+
 @dataclass(frozen=True)
 class QcEvaluation:
     passed: bool

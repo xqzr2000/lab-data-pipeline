@@ -5,24 +5,28 @@
 ## Current stage
 
 - **Public repository** for public-health lab data engineering, QC and decision support. Private planning notes are in `jack-knows-it-all/plans/lab-data-pipeline/` (private repo).
-- **Merged on `main`:** PR #3 (`db/schema.sql` three-schema Postgres DDL + BI reporting views + lean `AGENTS.md`/`HANDOFF.md`) and PR #4:
-  - Published Health Canada *Guidelines for Canadian Drinking Water Quality* (Dec 2025 Summary Tables, 12 verified MAC/AO/OG thresholds) in `src/labpipe/pipeline/guidelines.py`.
-  - Deterministic lab QC, LOR-aware duplicate rule (`rpd_above_lor` vs. `abs_diff_near_lor`), three-valued `<LOR` compliance logic, and raw value/unit normalizer (`ug/L` → `mg/L`) in `src/labpipe/analysis/qc_rules.py`.
-  - Seeded synthetic BC drinking-water + batch-QC + lab-turnaround generator in `src/labpipe/synth/generator.py`.
-  - End-to-end `raw → validate → quarantine / validated → audit_log` pipeline in `src/labpipe/pipeline/ingest.py`.
-  - Unit and live PostgreSQL 16 integration tests in `tests/test_qc_rules.py` and `tests/test_pipeline_e2e.py`.
+- **Built (PRs #3 to #5):** three-schema PostgreSQL DDL and reporting views; Health Canada guideline thresholds; QC, `<LOR` and duplicate rules; seeded synthetic generator; ingest, quarantine and audit pipeline; BC EMS / EnMoDs CSV adapter; Markdown decision-support report and CLI; architecture and decision docs; executed walkthrough notebook.
+- **Imported public data carries no invented fields.** If the source has no batch QC, received time, SLA, region or matrix, those stay empty or "Not stated". `qc_pass` is `NULL`, and a guideline is applied only when its matrix matches the sample's. Real EMS / EnMoDs exports therefore load without a guideline comparison until source-water guidelines are added.
+- `db/schema.sql` changed in PR #5 without a migration: recreate older local databases with `--reset-schema`.
 
 ## Last verified state
 
-- `uv run ruff check src tests`: **passed (0 errors)**.
-- `DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v` (Docker `postgres:16`): **17 passed, 0 failed** (covers exact raw-to-validated+quarantine row accounting, all 6 quarantine reason codes, both duplicate QC regimes, FIPPA small-cell suppression for `Northern` `n=3 < 5`, dilution-elevated `<LOR` inconclusive flag, standard/rush TAT stage splits, rerun bottleneck attribution, and full audit log).
-- `uv run pytest -v` (offline without `DATABASE_URL`): **12 passed, 5 skipped**.
-- **Unverified / not built yet:** real BC Open Government Licence (EMS/EnMoDs) CSV adapter, automated compliance & operational decision-support report generator (`src/labpipe/report/`), companion walkthrough notebook, and v2 regulated ML vs. rules comparison.
+- `uv run ruff check .` (same as CI, notebooks included): **passed (0 errors)**.
+- `DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v` (PostgreSQL 16): **27 passed, 0 failed**.
+- `uv run pytest -v` (offline without `DATABASE_URL`): **18 passed, 9 skipped**.
+- `DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run python -m labpipe.report.cli --reset-schema --seed 20261225 --n-samples 36`: **passed** (rendered all 6 sections, verified FIPPA `n < 5` small-cell suppression, quarantine backlog, standard/rush TAT stage splits, and 0% first-pass vs. 100% rerun SLA breach attribution).
+- `notebooks/01_v1_walkthrough.ipynb`: executed cleanly end-to-end against live PostgreSQL 16 via `nbconvert`.
+- **Not built/verified yet:**
+  - Live download/ingest run against a real BC Data Catalogue EnMoDs/EMS export (v1 tested on a synthetic BC-EMS-schema CSV fixture).
+  - v2 regulated ML vs. deterministic QC rules comparison (`src/labpipe/ml/`).
+  - v3 audited SQL agent bridge (`Russells_BaseAgent` / Jack).
 
 ## Next single task
 
-1. **v1 Step 3 (this repo):** Build `src/labpipe/report/` (auditable Markdown/HTML compliance & operational decision-support report queried directly from `reporting.*` views) + a public BC EMS/EnMoDs CSV ingest adapter (with a checked-in, license-attributed small public sample fixture) + companion walkthrough notebook.
+Harden ingest, with a failing test first for each: work out batch QC status from the QC controls instead of taking it as an input; quarantine a `<` value that disagrees with its LOR field; quarantine `NaN` and `Infinity` instead of aborting the load; make reloading the same file safe.
+
+Then: load a real BC Data Catalogue export with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
 
 ## Open questions / blockers
 
-- Confirm whether v1 reporting outputs should include a lightweight marimo dashboard alongside the generated Markdown/HTML report and walkthrough notebook.
+- Which BC source-water guidelines to load for surface water and groundwater.

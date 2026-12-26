@@ -1,8 +1,8 @@
 # lab-data-pipeline
 
-> **Status (2026-12-26): v1 in progress.** The database schema, QC and detection-limit rules, synthetic
-> data generator and ingest pipeline are in place. The public-data adapter, report and walkthrough
-> notebook come next.
+> **Status (2026-12-26): v1 runs end to end on synthetic data.** Start with the
+> [walkthrough notebook](notebooks/01_v1_walkthrough.ipynb), [architecture](docs/architecture.md)
+> or [design decisions](docs/decisions.md). A run on a real public data download comes next.
 
 A public-health lab data pipeline in Python and PostgreSQL. It takes water-quality results from raw
 rows to decisions: validate, quarantine what can't be trusted, apply batch quality control, compare
@@ -169,8 +169,14 @@ uv run pytest
 ```bash
 uv sync --all-groups
 docker compose -f .devcontainer/docker-compose.yml up -d db
-DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest
+DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v
+DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run python -m labpipe.report.cli --reset-schema
 ```
+
+To run against a BC EMS / EnMoDs water-quality CSV export instead of the seeded synthetic generator,
+pass `--bc-ems-csv path/to/export.csv` and `--source-license` (see `tests/fixtures/bc_ems_sample.csv`
+for the expected column structure; that file is made up). Batch QC, turnaround, region and matrix
+stay empty unless the file states them.
 
 ## Ground rules
 
