@@ -16,13 +16,20 @@ A reviewer can order a rerun, or release a held result with a flag and a written
 - `reporting.v_compliance_summary` counts only `accepted` results, so a released result won't appear there until the view handles it.
 - `validated.audit_log` records `actor_role`, not a person. `validated.quarantine_queue` already has `QC_HOLD` items with `status`, `resolved_at` and `resolution_note`.
 
-**Russell decides first**
+**Decided by Russell, 2026-12-26 (not built yet)**
 
-1. Can any held result be released with a reason, or do some failed checks (such as the LCS) always need a rerun?
-2. After a rerun, does the new result replace the old one in the report, with the old one kept in the record?
-3. Is a role enough for "who" (such as `reviewer`), or does it need a made-up user ID?
+1. **A failed LCS holds the whole batch** until a reviewer has checked it. This changes decision 8, which holds only the failed analyte today.
+2. **The pipeline then suggests "flag" or "rerun"** using the published marginal-exceedance rule in [1VAC30-45-770](https://law.lis.virginia.gov/admincode/title1/agency30/chapter45/section770/). A miss is marginal between 3 and 4 standard deviations from the mean. The number allowed depends on the analytes in the LCS: over 90, five; 71-90, four; 51-70, three; 31-50, two; 11-30, one; under 11, none. More misses than that, or any miss beyond 4, suggests a rerun. The reviewer makes the final call.
+3. **After a rerun that passes, the report shows the new result.** The old value, why it was held and who ordered the rerun stay in the history.
+4. **Every action records a made-up user ID and a role. Releasing a held result needs a second person to approve it,** and that can't be the person who asked for the release.
 
-**Done when:** both actions work from Python with tests written first, the original hold can still be read, the report counts released results separately, and `docs/decisions.md` has the new decision.
+**Build it in this order, one PR each**
+
+1. A longer synthetic metals list, about 20 from EPA 200.8. Batches have one to three analytes today, so rule 2 would never allow a flag.
+2. The LCS rule (1 and 2). It needs a mean and standard deviation per analyte. Proposed: treat the 85-115% recovery limits in EPA 200.8 as 3 standard deviations, which puts the marginal limit at 80-120%. Confirm with Russell.
+3. Reviewer actions (3 and 4).
+
+**Done when:** both actions work from Python with tests written first, the original hold can still be read, nobody can approve their own release, the report counts released results separately, and `docs/decisions.md` has the new decision.
 
 ## After that, in order
 
