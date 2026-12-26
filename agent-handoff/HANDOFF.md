@@ -1,35 +1,61 @@
 # Current Handoff · lab-data-pipeline
 
-*Updated 2026-12-26*
+**Updated:** 2026-12-26, by Claude. Code checked at commit `8a01017`.
+**Who has it now:** nobody. The next task is free to take.
 
-## Current stage
+How we hand over is in [`AGENTS.md`](../AGENTS.md#handing-over-between-claude-and-antigravity). Replace this file in place; don't add a log to it.
 
-- **Public repository** for public-health lab data engineering, QC and decision support. Private planning notes are in `jack-knows-it-all/plans/lab-data-pipeline/` (private repo).
-- **Built:** three-schema PostgreSQL DDL and reporting views; Health Canada guideline thresholds; QC, `<LOR` and duplicate rules; seeded synthetic generator; ingest, quarantine and audit pipeline; BC EMS / EnMoDs CSV adapter; Markdown decision-support report and CLI; architecture and decision docs; executed walkthrough notebook.
+## Next task: reviewer actions on held results
+
+A reviewer can order a rerun, or release a held result with a flag and a written reason. Keep who, when, why and the original hold. Never erase the hold.
+
+**What the code does today**
+
+- `pipeline/ingest.py` sets `review_status` to `pending` for a held result and `accepted` for the rest. Nothing changes it afterwards.
+- `db/schema.sql` refuses `accepted` on a result whose `qc_outcome` is `held`, and `tests/test_pipeline_e2e.py` tests that. A release therefore needs its own place in the schema. Don't change `qc_outcome`, which would erase the hold.
+- `reporting.v_compliance_summary` counts only `accepted` results, so a released result won't appear there until the view handles it.
+- `validated.audit_log` records `actor_role`, not a person. `validated.quarantine_queue` already has `QC_HOLD` items with `status`, `resolved_at` and `resolution_note`.
+
+**Russell decides first**
+
+1. Can any held result be released with a reason, or do some failed checks (such as the LCS) always need a rerun?
+2. After a rerun, does the new result replace the old one in the report, with the old one kept in the record?
+3. Is a role enough for "who" (such as `reviewer`), or does it need a made-up user ID?
+
+**Done when:** both actions work from Python with tests written first, the original hold can still be read, the report counts released results separately, and `docs/decisions.md` has the new decision.
+
+## After that, in order
+
+1. **Harden ingest,** with a failing test first for each: quarantine a `<` value that disagrees with its LOR field; quarantine `NaN` and `Infinity` instead of aborting the load; make reloading the same file safe.
+2. **Load a real BC Data Catalogue export** with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
+3. **One dashboard page** (Power BI or Tableau) on the `reporting` views. Not designed yet.
+
+## What is built
+
+- Three-schema PostgreSQL DDL and reporting views; Health Canada guideline thresholds; QC, `<LOR` and duplicate rules; seeded synthetic generator; ingest, quarantine and audit pipeline; BC EMS / EnMoDs CSV adapter; Markdown report and CLI; architecture and decision docs; walkthrough notebook.
 - **Imported public data carries no invented fields.** If the source has no batch QC, received time, SLA, region or matrix, those stay empty or "Not stated". `qc_pass` is `NULL`, and a guideline is applied only when its matrix matches the sample's. Real EMS / EnMoDs exports therefore load without a guideline comparison until source-water guidelines are added.
-- **Batch QC is calculated, not supplied.** `analysis/batch_qc.py` decides `released`, `released_with_flag` or `held` per result from the batch's checks and run order; `qc_status` and `qc_pass` are derived. Rules are in `docs/decisions.md` (decision 8). Held results stay `pending`: the reviewer step isn't built.
+- **Batch QC is calculated, not supplied.** `analysis/batch_qc.py` decides `released`, `released_with_flag` or `held` per result from the batch's checks and run order. Rules are in `docs/decisions.md` (decision 8).
 - `db/schema.sql` changed after PR #4 without a migration: recreate older local databases with `--reset-schema`.
 
-## Last verified state
+## What was checked
 
-- `uv run ruff check .` (same as CI, notebooks included): **passed (0 errors)**.
-- `DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v` (PostgreSQL 16): **50 passed, 0 failed**.
-- `uv run pytest -v` (offline without `DATABASE_URL`): **38 passed, 12 skipped**.
-- `DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run python -m labpipe.report.cli --reset-schema --seed 20261225 --n-samples 36`: **passed** (rendered all 7 sections, verified FIPPA `n < 5` small-cell suppression, quarantine backlog, standard/rush TAT stage splits, and 0% first-pass vs. 100% rerun SLA breach attribution).
-- `notebooks/01_v1_walkthrough.ipynb`: executed cleanly end-to-end against live PostgreSQL 16 via `nbconvert`.
-- **Not built/verified yet:**
-  - Live download/ingest run against a real BC Data Catalogue EnMoDs/EMS export (v1 tested on a synthetic BC-EMS-schema CSV fixture).
-  - v2 regulated ML vs. deterministic QC rules comparison (`src/labpipe/ml/`).
-  - v3 audited SQL agent bridge (`Russells_BaseAgent` / Jack).
+| Check | Result | When |
+|---|---|---|
+| `uv run ruff check .` | Passed | 2026-12-26, at `8a01017` |
+| `uv run pytest` with `DATABASE_URL` (PostgreSQL 16) | 50 passed | 2026-12-26, at `8a01017` |
+| `uv run pytest` without a database | 38 passed, 12 skipped | 2026-12-26, at `8a01017` |
+| Report CLI with `--reset-schema --seed 20261225 --n-samples 36` | Passed | Earlier on 2026-12-26, not rerun at `8a01017` |
+| `notebooks/01_v1_walkthrough.ipynb`, end to end | Passed | Earlier on 2026-12-26, not rerun at `8a01017` |
 
-## Next single task
+**Not built or checked:** loading a real BC export (only a made-up file in the same format), the v2 comparison of ML and rules (`src/labpipe/ml/`), and the v3 SQL agent bridge.
 
-Reviewer actions on held results: order a rerun, or release with a flag and a written reason. Keep who, when, why and the original hold; never erase the hold.
+## Settled, so don't reopen
 
-Then harden ingest, with a failing test first for each: quarantine a `<` value that disagrees with its LOR field; quarantine `NaN` and `Infinity` instead of aborting the load; make reloading the same file safe.
+- The repo is public. Everything in it comes from public or synthetic sources.
+- Public text stays neutral and names no organization as its audience.
+- Old commits, old PRs and existing code wording stay as they are.
+- Raw GC-MS signal simulation is out of v1 (decision 6).
 
-Then: load a real BC Data Catalogue export with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
-
-## Open questions / blockers
+## Open questions
 
 - Which BC source-water guidelines to load for surface water and groundwater.
