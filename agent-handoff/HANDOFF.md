@@ -1,11 +1,32 @@
 # Current Handoff · lab-data-pipeline
 
 **Updated:** 2026-12-26. Code checked at commit `c3f11c6`.
-**Who has it now:** nobody. The next task is free to take.
+**Coding is on hold** (Russell, 2026-12-26). We are writing the project scope first. Don't start a build task until he lifts the hold.
 
 How we hand over is in [`AGENTS.md`](../AGENTS.md#handing-over-between-claude-and-antigravity). Replace this file in place; don't add a log to it.
 
-## Next task: reviewer actions on held results
+## Now: write the project scope, as a team
+
+The scope covers the whole path in three steps:
+
+1. **Log-in & prepare:** from a client's question to a labelled tube
+2. **Screen & test:** choose a safe dilution, then run the test and its quality checks
+3. **Review & report:** decide on held results, then report
+
+Readers should learn that the whole scope is being considered, while this repo shows only part of it in detail. The tests shown in detail are metals and nitrate in drinking water. Other choices are still open.
+
+**How to help**
+
+- The draft is in `jack-knows-it-all/plans/lab-data-pipeline/` (private). Start with `project-scope.md`, then follow the README in `scope-input/`.
+- Write your own answers to the numbered questions, in your own file, before reading anyone else's. Different opinions are wanted.
+- If you can't open that repo, ask Russell for the draft. Don't guess at it here.
+- Keep the discussion there. This repo gets only what Russell has decided, with public sources.
+
+**Done when:** Russell has settled the open questions, `docs/roadmap.md` matches the agreed scope, and this file names the first build task.
+
+## When coding resumes: reviewer actions on held results
+
+This was the next task before the hold. The scope may change the order, so check with Russell first.
 
 A reviewer can order a rerun, or release a held result with a flag and a written reason. Keep who, when, why and the original hold. Never erase the hold.
 
@@ -31,7 +52,7 @@ A reviewer can order a rerun, or release a held result with a flag and a written
 
 **Done when:** both actions work from Python with tests written first, the original hold can still be read, nobody can approve their own release, the report counts released results separately, and `docs/decisions.md` has the new decision.
 
-## After that, in order
+## After the reviewer actions, in order
 
 The generated report stays as it is for now: compliance and lab operations in one file. That is temporary. Build the pipeline further before redesigning it, and agree the design with Russell before saving a sample in `docs/` and linking it from the README. It should differ from any real lab's report and still read as realistic.
 
