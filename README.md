@@ -24,12 +24,9 @@ is **less than 0.010 mg/L**. The Health Canada limit is **0.005 mg/L**. Is the w
 
 The answer is "we can't tell from this test", and the report says so.
 
-## How this relates to health authority work
+## What it covers
 
-The tasks below come from public job descriptions for lab information system and data analysts at BC
-health authorities.
-
-| Task | In this project |
+| Lab data work | In this project |
 |---|---|
 | Test and validate lab systems | 50 automated tests, run on every change, including missing IDs, wrong units, duplicates and failed quality checks |
 | Extract, clean and document data with SQL | Raw, validated and reporting layers in PostgreSQL, with rules enforced by the database |
