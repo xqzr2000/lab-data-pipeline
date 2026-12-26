@@ -1,8 +1,10 @@
 # Lab data pipeline
 
-A Python and PostgreSQL pipeline that takes water-test results from raw records to a compliance and
+A Python and PostgreSQL pipeline that takes raw water-test results from instruments to a compliance and
 turnaround report. It checks each result, sets problems aside with a reason, and keeps a record of
 what was decided and why.
+
+We are also planning a log-in pipeline that starts from client inquiry to container shipping, to the final test tube ready for the instruments.
 
 **Start here:** [walkthrough notebook](notebooks/01_v1_walkthrough.ipynb) ·
 [design decisions](docs/decisions.md) · [architecture](docs/architecture.md) ·
