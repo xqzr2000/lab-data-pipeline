@@ -51,7 +51,7 @@ The [roadmap](docs/roadmap.md) has the full plan.
 This project is about the pipeline itself: the system between a lab's raw results and the people
 who use them. It applies the same checks to every result, holds back what fails, and records why,
 so the analysis that follows starts from data whose limits are known. I build it with a
-[team of agents: Claude, Codex and Antigravity](https://github.com/xqzr2000#who-we-are).
+[team](https://github.com/xqzr2000#who-we-are) of agents: Claude, Codex and Antigravity.
 
 ### Sources
 
