@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from labpipe.analysis.batch_qc import (
+    FLAGGED,
+    HELD,
+    EvaluatedControl,
+    batch_status,
+    decide_result,
+    evaluate_control,
+)
 from labpipe.analysis.qc_rules import (
     RULE_VERSION,
     evaluate_lor_and_compliance,
@@ -30,10 +38,11 @@ class IngestSummary:
     staged_rows: int
     accepted_results: int
     qc_held_results: int
+    qc_flagged_results: int
     rejected_to_quarantine: int
     warning_quarantine_items: int
     quarantine_by_reason: dict[str, int]
-    batch_status: str
+    ingest_status: str
 
 
 def _compute_dataset_sha256(rows: tuple[RawResultRow, ...]) -> str:
@@ -53,6 +62,7 @@ def _compute_dataset_sha256(rows: tuple[RawResultRow, ...]) -> str:
             "method": r.method_raw,
             "batch": r.batch_code,
             "dilution": str(r.dilution_factor),
+            "position": r.run_position,
         }
         for r in rows
     ]
@@ -81,6 +91,7 @@ def run_ingest_pipeline(
     quarantine_counts: Counter[str] = Counter()
     accepted_results = 0
     qc_held_results = 0
+    qc_flagged_results = 0
     rejected_to_quarantine = 0
     warning_quarantine_items = 0
 
@@ -117,18 +128,17 @@ def run_ingest_pipeline(
 
         # 2. Load analytical batches and QC controls
         batch_id_map: dict[str, int] = {}
-        batch_qc_status: dict[str, str] = {}
+        controls: dict[str, list[EvaluatedControl]] = {}
+        outcomes: dict[str, list[str]] = {}
         for batch in dataset.batches:
             cur.execute(
                 """
                 INSERT INTO validated.analytical_batches (
                     batch_code, instrument_type, method_code, analyst_role,
-                    run_started_at, run_completed_at, qc_status, qc_notes
+                    run_started_at, run_completed_at, qc_status
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (batch_code) DO UPDATE SET
-                    qc_status = EXCLUDED.qc_status,
-                    qc_notes = EXCLUDED.qc_notes
+                VALUES (%s, %s, %s, %s, %s, %s, 'pending')
+                ON CONFLICT (batch_code) DO UPDATE SET qc_status = 'pending'
                 RETURNING batch_id;
                 """,
                 (
@@ -138,47 +148,42 @@ def run_ingest_pipeline(
                     batch.analyst_role,
                     batch.run_started_at,
                     batch.run_completed_at,
-                    batch.qc_status,
-                    batch.qc_notes,
                 ),
             )
             bid = cur.fetchone()[0]
             batch_id_map[batch.batch_code] = bid
-            batch_qc_status[batch.batch_code] = batch.qc_status
+            controls[batch.batch_code] = []
+            outcomes[batch.batch_code] = []
 
-            if batch.qc_status == "fail":
-                cur.execute(
-                    """
-                    INSERT INTO validated.audit_log
-                        (entity_type, entity_id, action, actor_role, rule_version, reason)
-                    VALUES ('analytical_batch', %s, 'QC_BATCH_FAILED', 'pipeline', %s, %s);
-                    """,
-                    (bid, rule_version, batch.qc_notes),
-                )
-
+        # Pass or fail is worked out here from the measured values.
         for qc in dataset.qc_controls:
+            checked = evaluate_control(qc.control)
+            controls[qc.batch_code].append(checked)
             cur.execute(
                 """
                 INSERT INTO validated.qc_controls (
-                    batch_id, control_type, analyte_code, expected_value,
+                    batch_id, control_type, analyte_code, run_position,
+                    parent_sample_code, expected_value,
                     measured_value, duplicate_value, lor_value, unit,
                     recovery_pct, rpd_pct, evaluation_basis, passed
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     batch_id_map[qc.batch_code],
-                    qc.control_type,
-                    qc.analyte_code,
-                    qc.expected_value,
-                    qc.measured_value,
-                    qc.duplicate_value,
-                    qc.lor_value,
+                    qc.control.control_type,
+                    qc.control.analyte_code,
+                    qc.control.run_position,
+                    qc.control.parent_sample_code,
+                    qc.control.expected_value,
+                    qc.control.measured_value,
+                    qc.control.duplicate_value,
+                    qc.control.lor_value,
                     qc.unit,
-                    qc.recovery_pct,
-                    qc.rpd_pct,
-                    qc.evaluation_basis,
-                    qc.passed,
+                    checked.evaluation.recovery_pct,
+                    checked.evaluation.rpd_pct,
+                    checked.evaluation.evaluation_basis,
+                    checked.evaluation.passed,
                 ),
             )
 
@@ -246,6 +251,7 @@ def run_ingest_pipeline(
                         {
                             "batch_code": row.batch_code,
                             "dilution_factor": str(row.dilution_factor),
+                            "run_position": row.run_position,
                         }
                     ),
                 ),
@@ -366,13 +372,23 @@ def run_ingest_pipeline(
                 guideline_threshold=guideline_spec.threshold_value if guideline_spec else None,
             )
 
-            # qc_pass stays None when the source supplies no batch QC: unknown, not passed.
-            qc_pass = (
-                None
-                if row.batch_code is None
-                else batch_qc_status.get(row.batch_code) == "pass"
-            )
-            review_status = "rerun_requested" if qc_pass is False else "accepted"
+            # The outcome stays None when the source supplies no batch QC: unknown, not passed.
+            decision = None
+            if row.batch_code is not None:
+                decision = decide_result(
+                    controls[row.batch_code],
+                    analyte_code=analyte_code,
+                    sample_code=sample_code,
+                    run_position=row.run_position,
+                    result_numeric=parsed.result_numeric,
+                    is_non_detect=parsed.is_non_detect,
+                )
+                outcomes[row.batch_code].append(decision.outcome)
+            held = decision is not None and decision.outcome == HELD
+            if decision is not None and decision.outcome == FLAGGED:
+                qc_flagged_results += 1
+            # A held result waits for a reviewer; it is never accepted automatically.
+            review_status = "pending" if held else "accepted"
             qualifier = "<LOR" if parsed.is_non_detect else (row.qualifier_raw or None)
 
             cur.execute(
@@ -381,10 +397,11 @@ def run_ingest_pipeline(
                     sample_id, batch_id, ingest_id, raw_row_id, guideline_id,
                     analyte_code, analyte_name, result_numeric, is_non_detect,
                     reported_lor, required_lor, unit, dilution_factor,
-                    qualifier_code, lor_adequate, exceeds_guideline, qc_pass,
-                    review_status
+                    qualifier_code, lor_adequate, exceeds_guideline, run_position,
+                    qc_outcome, qc_reason, review_status
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     sample_id_map[sample_code],
@@ -403,16 +420,18 @@ def run_ingest_pipeline(
                     qualifier,
                     lor_adequate,
                     exceeds_guideline,
-                    qc_pass,
+                    row.run_position,
+                    decision.outcome if decision else None,
+                    (decision.reason or None) if decision else None,
                     review_status,
                 ),
             )
 
-            if qc_pass is False:
+            if held:
                 qc_held_results += 1
                 _quarantine(
-                    "QC_BATCH_FAILED",
-                    f"Batch {row.batch_code} failed QC; result held for rerun",
+                    "QC_HOLD",
+                    f"{row.batch_code}: {decision.reason}",
                     "critical",
                 )
             else:
@@ -428,14 +447,38 @@ def run_ingest_pipeline(
                         "warning",
                     )
 
-        batch_status = (
+        # 5. Batch QC status follows from the checks and what happened to the results
+        for code, bid in batch_id_map.items():
+            status = batch_status(controls[code], outcomes[code])
+            failed = sum(c.failed for c in controls[code])
+            cur.execute(
+                "UPDATE validated.analytical_batches SET qc_status = %s WHERE batch_id = %s;",
+                (status, bid),
+            )
+            cur.execute(
+                """
+                INSERT INTO validated.audit_log
+                    (entity_type, entity_id, action, actor_role, rule_version, reason)
+                VALUES ('analytical_batch', %s, 'QC_EVALUATED', 'pipeline', %s, %s);
+                """,
+                (
+                    bid,
+                    rule_version,
+                    (
+                        f"status={status}; checks_failed={failed}/{len(controls[code])}; "
+                        f"held={outcomes[code].count(HELD)}/{len(outcomes[code])}"
+                    ),
+                ),
+            )
+
+        ingest_status = (
             "partial"
             if (rejected_to_quarantine > 0 or qc_held_results > 0)
             else "loaded"
         )
         cur.execute(
             "UPDATE raw.ingest_batches SET status = %s WHERE ingest_id = %s;",
-            (batch_status, ingest_id),
+            (ingest_status, ingest_id),
         )
         cur.execute(
             """
@@ -447,7 +490,7 @@ def run_ingest_pipeline(
                 ingest_id,
                 rule_version,
                 (
-                    f"status={batch_status}; accepted={accepted_results}; "
+                    f"status={ingest_status}; accepted={accepted_results}; "
                     f"qc_held={qc_held_results}; rejected={rejected_to_quarantine}"
                 ),
             ),
@@ -461,8 +504,9 @@ def run_ingest_pipeline(
         staged_rows=len(dataset.raw_rows),
         accepted_results=accepted_results,
         qc_held_results=qc_held_results,
+        qc_flagged_results=qc_flagged_results,
         rejected_to_quarantine=rejected_to_quarantine,
         warning_quarantine_items=warning_quarantine_items,
         quarantine_by_reason=dict(quarantine_counts),
-        batch_status=batch_status,
+        ingest_status=ingest_status,
     )

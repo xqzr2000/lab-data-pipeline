@@ -9,11 +9,11 @@ clinical/client data.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from labpipe.analysis.qc_rules import evaluate_blank, evaluate_duplicate, evaluate_recovery
+from labpipe.analysis.batch_qc import QcControl
 from labpipe.pipeline.guidelines import HEALTH_CANADA_GCDWQ_2025, primary_guideline_map
 
 ANALYTE_CONFIG: tuple[dict[str, object], ...] = (
@@ -95,24 +95,13 @@ class SyntheticBatchSpec:
     analyst_role: str
     run_started_at: datetime
     run_completed_at: datetime
-    qc_status: str
-    qc_notes: str
 
 
 @dataclass(frozen=True)
 class SyntheticQcSpec:
     batch_code: str
-    control_type: str
-    analyte_code: str
-    expected_value: Decimal | None
-    measured_value: Decimal
-    duplicate_value: Decimal | None
-    lor_value: Decimal
     unit: str
-    recovery_pct: Decimal | None
-    rpd_pct: Decimal | None
-    evaluation_basis: str
-    passed: bool
+    control: QcControl
 
 
 @dataclass(frozen=True)
@@ -146,6 +135,7 @@ class RawResultRow:
     method_raw: str | None
     batch_code: str | None  # None = source supplies no batch QC
     dilution_factor: Decimal = Decimal("1.0")
+    run_position: int | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +146,97 @@ class SyntheticDataset:
     qc_controls: tuple[SyntheticQcSpec, ...]
     samples: tuple[SyntheticSampleSpec, ...]
     raw_rows: tuple[RawResultRow, ...]
+
+
+BATCH_SIZE = 20
+CCV_EVERY = 10
+FIRST_SAMPLE_POSITION = 4  # after the ICV (1), method blank (2) and LCS (3)
+
+_INSTRUMENT_CODES = {
+    "ICP-MS": ("ICPMS", "EPA-200.8"),
+    "ICP-OES": ("ICPOES", "EPA-200.7"),
+    "ION-CHROMATOGRAPHY": ("IC", "EPA-300.0"),
+}
+
+
+def _batch_code(instrument: str, sample_index: int) -> str:
+    return f"BATCH-{_INSTRUMENT_CODES[instrument][0]}-{sample_index // BATCH_SIZE + 1:03d}"
+
+
+def _sample_position(sample_index: int) -> int:
+    """Run position within the batch, leaving a slot for a CCV after every 10 samples."""
+    k = sample_index % BATCH_SIZE
+    return FIRST_SAMPLE_POSITION + k + k // CCV_EVERY
+
+
+def _ccv_positions(samples_in_batch: int) -> list[int]:
+    """One CCV after every 10 samples, and one to close the run."""
+    ends = list(range(CCV_EVERY, samples_in_batch, CCV_EVERY)) + [samples_in_batch]
+    return [_sample_position(n - 1) + 1 for n in ends]
+
+
+def _qc_for_batch(
+    batch_code: str,
+    cfg: dict[str, object],
+    sample_codes: list[str],
+    lcs_recovery: Decimal,
+    *,
+    has_problems: bool,
+) -> list[SyntheticQcSpec]:
+    """QC measurements for one analyte in one batch. Pass or fail is decided at ingest."""
+    code, unit = str(cfg["code"]), str(cfg["unit"])
+    lor = Decimal(str(cfg["base_lor"]))
+    known = lor * 20
+    ccvs = _ccv_positions(len(sample_codes))
+
+    def control(kind: str, measured: Decimal, **kw: object) -> QcControl:
+        return QcControl(kind, code, measured.quantize(Decimal("0.000001")), lor, **kw)
+
+    controls = [
+        control("icv", known * Decimal("1.01"), expected_value=known, run_position=1),
+        control("blank", lor * Decimal("0.2"), expected_value=Decimal(0), run_position=2),
+        control("lcs", known * lcs_recovery, expected_value=known, run_position=3),
+        *(
+            control("ccv", known * Decimal("0.98"), expected_value=known, run_position=pos)
+            for pos in ccvs
+        ),
+        # Duplicates in both regimes: well above the LOR (RPD) and near it (absolute difference)
+        control(
+            "lab_duplicate",
+            lor * 15,
+            duplicate_value=lor * 15 * Decimal("1.06"),
+            parent_sample_code=sample_codes[0],
+        ),
+        control(
+            "lab_duplicate",
+            lor * Decimal("1.5"),
+            duplicate_value=lor * Decimal("2.4"),
+            parent_sample_code=sample_codes[-1],
+        ),
+        *(
+            control(
+                kind, known * recovery, expected_value=known, parent_sample_code=sample_codes[0]
+            )
+            for kind, recovery in (("ms", Decimal("0.95")), ("msd", Decimal("0.97")))
+        ),
+    ]
+    if has_problems:
+        # Arsenic: the closing CCV drifts high. Lead: contaminated blank.
+        # Copper: low spike recovery in one sample.
+        faults = {
+            "AS_TOT": ("ccv", ccvs[-1], known * Decimal("1.32")),
+            "PB_TOT": ("blank", 2, lor * Decimal("1.2")),
+            "CU_TOT": ("ms", None, known * Decimal("0.70")),
+        }
+        if code in faults:
+            kind, position, measured = faults[code]
+            controls = [
+                replace(c, measured_value=measured.quantize(Decimal("0.000001")))
+                if c.control_type == kind and c.run_position == position
+                else c
+                for c in controls
+            ]
+    return [SyntheticQcSpec(batch_code, unit, c) for c in controls]
 
 
 def generate_synthetic_lab_dataset(
@@ -170,8 +251,9 @@ def generate_synthetic_lab_dataset(
     - Non-detects (<LOR), unit conversion (ug/L -> mg/L), and MAC/AO exceedances.
     - Dilution-driven elevated LORs where reported_lor > guideline (inconclusive <LOR).
     - Both duplicate QC regimes: rpd_above_lor (>= 5x LOR) and abs_diff_near_lor (< 5x LOR).
-    - One intentionally failed analytical batch (blank contamination + bad CCV recovery)
-      to verify QC_BATCH_FAILED quarantine handling.
+    - Batches of up to 20 samples with an ICV, method blank, LCS, a CCV every 10 samples,
+      duplicates and matrix spikes. The second batch has three planted problems: arsenic's
+      closing CCV reads high, lead's blank is contaminated, and one copper spike recovers low.
     - Intentional dirty raw rows: missing sample_code, invalid numeric value, incompatible
       unit, and duplicate sample+analyte row.
     - One small-cell region ('Northern' with 3 samples < 5) to exercise FIPPA suppression.
@@ -182,169 +264,39 @@ def generate_synthetic_lab_dataset(
     t0 = start_time or datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
     guidelines = primary_guideline_map(HEALTH_CANADA_GCDWQ_2025)
 
-    # 1. Analytical batches (3 passing + 1 failing batch)
-    batch_defs = [
-        ("BATCH-ICPMS-001", "ICP-MS", "EPA-200.8", "pass", "All blanks, LCS, CCV, duplicates pass"),
-        ("BATCH-ICPOES-001", "ICP-OES", "EPA-200.7", "pass", "All batch QC within control limits"),
-        ("BATCH-IC-001", "ION-CHROMATOGRAPHY", "EPA-300.0", "pass", "IC calibration & QC passed"),
-        (
-            "BATCH-ICPMS-FAIL",
-            "ICP-MS",
-            "EPA-200.8",
-            "fail",
-            "Method blank exceeded LOR and CCV recovery drifted to 132%",
-        ),
-    ]
+    # 1. Analytical batches, up to 20 samples each. QC status is decided at ingest.
     batches: list[SyntheticBatchSpec] = []
-    for idx, (code, inst, method, status, notes) in enumerate(batch_defs):
-        started = t0 + timedelta(hours=idx * 4)
-        batches.append(
-            SyntheticBatchSpec(
-                batch_code=code,
-                instrument_type=inst,
-                method_code=method,
-                analyst_role="lab_analyst",
-                run_started_at=started,
-                run_completed_at=started + timedelta(hours=5),
-                qc_status=status,
-                qc_notes=notes,
+    for first in range(0, n_samples, BATCH_SIZE):
+        for instrument, (_, method) in _INSTRUMENT_CODES.items():
+            started = t0 + timedelta(hours=len(batches) * 4)
+            batches.append(
+                SyntheticBatchSpec(
+                    batch_code=_batch_code(instrument, first),
+                    instrument_type=instrument,
+                    method_code=method,
+                    analyst_role="lab_analyst",
+                    run_started_at=started,
+                    run_completed_at=started + timedelta(hours=5),
+                )
             )
-        )
 
-    # 2. QC controls covering blank, LCS/CCV recovery, rpd_above_lor, and abs_diff_near_lor
+    # 2. QC measurements for every analyte in every batch
+    first_batch_lcs = {
+        str(cfg["code"]): Decimal(str(round(rng.uniform(0.92, 1.08), 3))) for cfg in ANALYTE_CONFIG
+    }
     qc_controls: list[SyntheticQcSpec] = []
-    for cfg in ANALYTE_CONFIG:
-        code = str(cfg["code"])
-        unit = str(cfg["unit"])
-        lor = Decimal(str(cfg["base_lor"]))
-        inst = str(cfg["instrument"])
-        pass_batch = {
-            "ICP-MS": "BATCH-ICPMS-001",
-            "ICP-OES": "BATCH-ICPOES-001",
-            "ION-CHROMATOGRAPHY": "BATCH-IC-001",
-        }[inst]
-
-        # Clean blank
-        blank_meas = (lor * Decimal("0.20")).quantize(Decimal("0.000001"))
-        ev_blank = evaluate_blank(blank_meas, lor)
-        qc_controls.append(
-            SyntheticQcSpec(
-                batch_code=pass_batch,
-                control_type="blank",
-                analyte_code=code,
-                expected_value=Decimal(0),
-                measured_value=blank_meas,
-                duplicate_value=None,
-                lor_value=lor,
-                unit=unit,
-                recovery_pct=None,
-                rpd_pct=None,
-                evaluation_basis=ev_blank.evaluation_basis,
-                passed=ev_blank.passed,
+    for first in range(0, n_samples, BATCH_SIZE):
+        codes = [f"BC-DW-{i + 1:04d}" for i in range(first, min(first + BATCH_SIZE, n_samples))]
+        for cfg in ANALYTE_CONFIG:
+            qc_controls.extend(
+                _qc_for_batch(
+                    _batch_code(str(cfg["instrument"]), first),
+                    cfg,
+                    codes,
+                    first_batch_lcs[str(cfg["code"])],
+                    has_problems=first == BATCH_SIZE,
+                )
             )
-        )
-
-        # Clean LCS recovery
-        lcs_exp = (lor * Decimal(20)).quantize(Decimal("0.000001"))
-        lcs_meas = (lcs_exp * Decimal(str(round(rng.uniform(0.92, 1.08), 3)))).quantize(
-            Decimal("0.000001")
-        )
-        ev_lcs = evaluate_recovery(lcs_exp, lcs_meas)
-        qc_controls.append(
-            SyntheticQcSpec(
-                batch_code=pass_batch,
-                control_type="lcs",
-                analyte_code=code,
-                expected_value=lcs_exp,
-                measured_value=lcs_meas,
-                duplicate_value=None,
-                lor_value=lor,
-                unit=unit,
-                recovery_pct=ev_lcs.recovery_pct,
-                rpd_pct=None,
-                evaluation_basis=ev_lcs.evaluation_basis,
-                passed=ev_lcs.passed,
-            )
-        )
-
-        # Duplicate well above LOR (triggers rpd_above_lor)
-        dup_high_a = (lor * Decimal(15)).quantize(Decimal("0.000001"))
-        dup_high_b = (dup_high_a * Decimal("1.06")).quantize(Decimal("0.000001"))
-        ev_dup_high = evaluate_duplicate(dup_high_a, dup_high_b, lor)
-        qc_controls.append(
-            SyntheticQcSpec(
-                batch_code=pass_batch,
-                control_type="lab_duplicate",
-                analyte_code=code,
-                expected_value=None,
-                measured_value=dup_high_a,
-                duplicate_value=dup_high_b,
-                lor_value=lor,
-                unit=unit,
-                recovery_pct=None,
-                rpd_pct=ev_dup_high.rpd_pct,
-                evaluation_basis=ev_dup_high.evaluation_basis,
-                passed=ev_dup_high.passed,
-            )
-        )
-
-        # Duplicate near LOR (triggers abs_diff_near_lor, where RPD would exceed 20%!)
-        dup_near_a = (lor * Decimal("1.5")).quantize(Decimal("0.000001"))
-        dup_near_b = (lor * Decimal("2.4")).quantize(Decimal("0.000001"))
-        ev_dup_near = evaluate_duplicate(dup_near_a, dup_near_b, lor)
-        qc_controls.append(
-            SyntheticQcSpec(
-                batch_code=pass_batch,
-                control_type="lab_duplicate",
-                analyte_code=code,
-                expected_value=None,
-                measured_value=dup_near_a,
-                duplicate_value=dup_near_b,
-                lor_value=lor,
-                unit=unit,
-                recovery_pct=None,
-                rpd_pct=ev_dup_near.rpd_pct,
-                evaluation_basis=ev_dup_near.evaluation_basis,
-                passed=ev_dup_near.passed,
-            )
-        )
-
-    # Failed batch QC controls (Arsenic blank contamination + CCV drift)
-    as_lor = Decimal("0.0010")
-    fail_blank = evaluate_blank(Decimal("0.0025"), as_lor)
-    fail_ccv = evaluate_recovery(Decimal("0.0200"), Decimal("0.0264"))
-    qc_controls.extend(
-        [
-            SyntheticQcSpec(
-                batch_code="BATCH-ICPMS-FAIL",
-                control_type="blank",
-                analyte_code="AS_TOT",
-                expected_value=Decimal(0),
-                measured_value=Decimal("0.0025"),
-                duplicate_value=None,
-                lor_value=as_lor,
-                unit="mg/L",
-                recovery_pct=None,
-                rpd_pct=None,
-                evaluation_basis=fail_blank.evaluation_basis,
-                passed=fail_blank.passed,
-            ),
-            SyntheticQcSpec(
-                batch_code="BATCH-ICPMS-FAIL",
-                control_type="ccv",
-                analyte_code="AS_TOT",
-                expected_value=Decimal("0.0200"),
-                measured_value=Decimal("0.0264"),
-                duplicate_value=None,
-                lor_value=as_lor,
-                unit="mg/L",
-                recovery_pct=fail_ccv.recovery_pct,
-                rpd_pct=None,
-                evaluation_basis=fail_ccv.evaluation_basis,
-                passed=fail_ccv.passed,
-            ),
-        ]
-    )
 
     # 3. Samples: keep 'Northern' intentionally at 3 samples (< 5) to exercise FIPPA suppression
     samples: list[SyntheticSampleSpec] = []
@@ -404,15 +356,8 @@ def generate_synthetic_lab_dataset(
             method = str(cfg["method"])
             guideline = guidelines[code]
 
-            batch_code = {
-                "ICP-MS": "BATCH-ICPMS-001",
-                "ICP-OES": "BATCH-ICPOES-001",
-                "ION-CHROMATOGRAPHY": "BATCH-IC-001",
-            }[inst]
-
-            # Route last sample's Arsenic through the failed batch
-            if s_idx == len(samples) - 1 and code == "AS_TOT":
-                batch_code = "BATCH-ICPMS-FAIL"
+            batch_code = _batch_code(inst, s_idx)
+            run_position = _sample_position(s_idx)
 
             # Dilution-elevated LOR above MAC on sample index 7 for Lead (inconclusive <LOR)
             if s_idx == 7 and code == "PB_TOT":
@@ -430,6 +375,7 @@ def generate_synthetic_lab_dataset(
                         collected_at_raw=sample.collected_at.isoformat(),
                         method_raw=method,
                         batch_code=batch_code,
+                        run_position=run_position,
                         dilution_factor=Decimal("20.0"),
                     )
                 )
@@ -456,6 +402,7 @@ def generate_synthetic_lab_dataset(
                         collected_at_raw=sample.collected_at.isoformat(),
                         method_raw=method,
                         batch_code=batch_code,
+                        run_position=run_position,
                     )
                 )
             elif roll < 0.44:
@@ -479,6 +426,7 @@ def generate_synthetic_lab_dataset(
                         collected_at_raw=sample.collected_at.isoformat(),
                         method_raw=method,
                         batch_code=batch_code,
+                        run_position=run_position,
                     )
                 )
             else:
@@ -504,6 +452,7 @@ def generate_synthetic_lab_dataset(
                         collected_at_raw=sample.collected_at.isoformat(),
                         method_raw=method,
                         batch_code=batch_code,
+                        run_position=run_position,
                     )
                 )
             row_num += 1

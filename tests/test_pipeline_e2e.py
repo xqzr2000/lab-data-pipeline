@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 
@@ -39,9 +41,10 @@ def test_end_to_end_pipeline_and_all_reporting_views(clean_pg):
         summary.accepted_results + summary.qc_held_results + summary.rejected_to_quarantine
         == summary.staged_rows
     )
-    assert summary.batch_status == "partial"
+    assert summary.ingest_status == "partial"
     assert summary.rejected_to_quarantine == 4
-    assert summary.qc_held_results == 1
+    assert summary.qc_held_results == 12
+    assert summary.qc_flagged_results == 8
     assert summary.warning_quarantine_items >= 1
     assert len(summary.file_sha256) == 64
 
@@ -66,7 +69,7 @@ def test_end_to_end_pipeline_and_all_reporting_views(clean_pg):
         "INVALID_NUMERIC_VALUE",
         "UNIT_MISMATCH",
         "DUPLICATE_SAMPLE_ANALYTE",
-        "QC_BATCH_FAILED",
+        "QC_HOLD",
         "LOR_ABOVE_GUIDELINE",
     }
     assert expected_reasons.issubset(q_counts.keys())
@@ -129,6 +132,70 @@ def test_end_to_end_pipeline_and_all_reporting_views(clean_pg):
     with clean_pg.cursor() as cur:
         cur.execute("SELECT DISTINCT action FROM validated.audit_log;")
         actions = {r[0] for r in cur.fetchall()}
-    assert {"INGEST_STAGED", "QC_BATCH_FAILED", "QUARANTINED", "INGEST_COMPLETED"}.issubset(
+    assert {"INGEST_STAGED", "QC_EVALUATED", "QUARANTINED", "INGEST_COMPLETED"}.issubset(
         actions
     )
+
+
+def test_failed_checks_reach_the_results_without_any_typed_in_status(clean_pg):
+    """Break every arsenic and lead check in one batch: none of those results may be accepted."""
+    dataset = generate_synthetic_lab_dataset(seed=20261225, n_samples=20)
+    broken = tuple(
+        replace(qc, control=replace(qc.control, measured_value=qc.control.measured_value / 9))
+        if qc.batch_code == "BATCH-ICPMS-001" and qc.control.analyte_code in ("AS_TOT", "PB_TOT")
+        else qc
+        for qc in dataset.qc_controls
+    )
+    run_ingest_pipeline(clean_pg, replace(dataset, qc_controls=broken))
+
+    with clean_pg.cursor() as cur:
+        cur.execute(
+            """
+            SELECT analyte_code, ARRAY_AGG(DISTINCT qc_outcome), ARRAY_AGG(DISTINCT review_status)
+            FROM validated.results JOIN validated.analytical_batches USING (batch_id)
+            WHERE batch_code = 'BATCH-ICPMS-001'
+            GROUP BY analyte_code;
+            """
+        )
+        by_analyte = {row[0]: row[1:] for row in cur.fetchall()}
+        cur.execute(
+            "SELECT qc_status FROM validated.analytical_batches WHERE batch_code = 'BATCH-ICPMS-001';"
+        )
+        status = cur.fetchone()[0]
+
+    assert by_analyte["AS_TOT"] == (["held"], ["pending"])
+    assert by_analyte["PB_TOT"] == (["held"], ["pending"])
+    assert by_analyte["MN_TOT"] == (["released"], ["accepted"])
+    assert status == "conditional"
+
+
+def test_planted_problems_affect_only_the_results_they_should(clean_pg):
+    run_ingest_pipeline(clean_pg, generate_synthetic_lab_dataset(seed=20261225, n_samples=36))
+    with clean_pg.cursor() as cur:
+        cur.execute(
+            """
+            SELECT analyte_code, run_position, is_non_detect, result_numeric, qc_outcome
+            FROM validated.results JOIN validated.analytical_batches USING (batch_id)
+            WHERE batch_code = 'BATCH-ICPMS-002';
+            """
+        )
+        rows = cur.fetchall()
+
+    for analyte, position, non_detect, value, outcome in rows:
+        if analyte == "AS_TOT" and position > 14:  # after the last good CCV
+            assert outcome == ("released_with_flag" if non_detect else "held")
+        elif analyte == "PB_TOT" and not non_detect:  # blank 0.0006, so the cut-off is 0.0030
+            assert outcome == ("held" if value < Decimal("0.0030") else "released_with_flag")
+        else:
+            assert outcome == "released"
+
+
+def test_database_refuses_to_accept_a_held_result(clean_pg):
+    import psycopg
+
+    run_ingest_pipeline(clean_pg, generate_synthetic_lab_dataset(seed=20261225, n_samples=36))
+    with pytest.raises(psycopg.errors.CheckViolation), clean_pg.cursor() as cur:
+        cur.execute(
+            "UPDATE validated.results SET review_status = 'accepted' WHERE qc_outcome = 'held';"
+        )
+    clean_pg.rollback()

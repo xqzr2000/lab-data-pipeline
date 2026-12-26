@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS validated.guidelines (
     UNIQUE (guideline_set, analyte_code, matrix, limit_type, effective_date)
 );
 
+-- qc_status is worked out from qc_controls after loading, never supplied:
+-- pass = no failed check, conditional = some results usable, fail = none usable.
 CREATE TABLE IF NOT EXISTS validated.analytical_batches (
     batch_id         BIGSERIAL PRIMARY KEY,
     batch_code       TEXT NOT NULL UNIQUE,
@@ -128,6 +130,8 @@ CREATE TABLE IF NOT EXISTS validated.qc_controls (
                          'lab_duplicate', 'surrogate', 'crm'
                      )),
     analyte_code     TEXT NOT NULL,
+    run_position     INTEGER CHECK (run_position > 0),
+    parent_sample_code TEXT,
     expected_value   NUMERIC(18, 6),
     measured_value   NUMERIC(18, 6) NOT NULL,
     duplicate_value  NUMERIC(18, 6),
@@ -141,7 +145,8 @@ CREATE TABLE IF NOT EXISTS validated.qc_controls (
                          'rpd_above_lor', 'abs_diff_near_lor'
                      )),
     passed           BOOLEAN NOT NULL,
-    recorded_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    recorded_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (control_type NOT IN ('icv', 'ccv') OR run_position IS NOT NULL)
 );
 
 -- Censored (<LOR) results enforce result_numeric IS NULL so downstream SQL
@@ -149,8 +154,9 @@ CREATE TABLE IF NOT EXISTS validated.qc_controls (
 -- Three-valued exceeds_guideline: TRUE = exceedance, FALSE = compliant,
 -- NULL = inconclusive (e.g., <LOR when reported_lor exceeds the guideline), or
 -- no guideline applies (guideline_id IS NULL).
--- batch_id and qc_pass are both NULL when the source supplies no batch QC:
--- NULL means "not supplied", never "passed".
+-- qc_outcome is what the batch's own checks say about this one result; qc_pass is
+-- derived from it. Both are NULL when the source supplies no batch QC: NULL means
+-- "not supplied", never "passed".
 CREATE TABLE IF NOT EXISTS validated.results (
     result_id         BIGSERIAL PRIMARY KEY,
     sample_id         BIGINT NOT NULL REFERENCES validated.samples(sample_id) ON DELETE CASCADE,
@@ -169,14 +175,19 @@ CREATE TABLE IF NOT EXISTS validated.results (
     qualifier_code    TEXT,
     lor_adequate      BOOLEAN NOT NULL,
     exceeds_guideline BOOLEAN,
-    qc_pass           BOOLEAN,
+    run_position      INTEGER CHECK (run_position > 0),
+    qc_outcome        TEXT CHECK (qc_outcome IN ('released', 'released_with_flag', 'held')),
+    qc_reason         TEXT,
+    qc_pass           BOOLEAN GENERATED ALWAYS AS (qc_outcome <> 'held') STORED,
     review_status     TEXT NOT NULL DEFAULT 'pending'
                       CHECK (review_status IN (
                           'pending', 'accepted', 'rejected',
                           'rerun_requested', 'dilute_requested'
                       )),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CHECK ((batch_id IS NULL) = (qc_pass IS NULL)),
+    CHECK ((batch_id IS NULL) = (qc_outcome IS NULL)),
+    CHECK (qc_outcome IS NULL OR (qc_outcome = 'released') = (qc_reason IS NULL)),
+    CHECK (qc_outcome IS DISTINCT FROM 'held' OR review_status <> 'accepted'),
     CHECK (
         (is_non_detect = TRUE AND result_numeric IS NULL)
         OR (is_non_detect = FALSE AND result_numeric IS NOT NULL AND result_numeric >= 0)
@@ -196,7 +207,7 @@ CREATE TABLE IF NOT EXISTS validated.quarantine_queue (
                         'UNIT_MISMATCH',
                         'TIMESTAMP_ORDER_ERROR',
                         'DUPLICATE_SAMPLE_ANALYTE',
-                        'QC_BATCH_FAILED',
+                        'QC_HOLD',
                         'LOR_ABOVE_GUIDELINE',
                         'TRANSCRIPTION_MISMATCH'
                     )),
@@ -391,3 +402,40 @@ SELECT
     ROUND(AVG(rerun_count)::NUMERIC, 2) AS avg_reruns
 FROM durations
 GROUP BY matrix, priority, pass_group;
+
+-- 3.5 Batch QC: what each batch's checks found and what happened to its results.
+CREATE OR REPLACE VIEW reporting.v_batch_qc AS
+WITH controls AS (
+    SELECT
+        batch_id,
+        COUNT(*)::INTEGER AS checks_run,
+        COUNT(*) FILTER (WHERE NOT passed)::INTEGER AS checks_failed,
+        STRING_AGG(
+            DISTINCT analyte_code || ' ' || UPPER(control_type), ', '
+        ) FILTER (WHERE NOT passed) AS failed_checks
+    FROM validated.qc_controls
+    GROUP BY batch_id
+),
+outcomes AS (
+    SELECT
+        batch_id,
+        COUNT(*) FILTER (WHERE qc_outcome = 'released')::INTEGER AS results_released,
+        COUNT(*) FILTER (WHERE qc_outcome = 'released_with_flag')::INTEGER AS results_flagged,
+        COUNT(*) FILTER (WHERE qc_outcome = 'held')::INTEGER AS results_held
+    FROM validated.results
+    WHERE batch_id IS NOT NULL
+    GROUP BY batch_id
+)
+SELECT
+    b.batch_code,
+    b.instrument_type,
+    b.qc_status,
+    COALESCE(c.checks_run, 0) AS checks_run,
+    COALESCE(c.checks_failed, 0) AS checks_failed,
+    c.failed_checks,
+    COALESCE(o.results_released, 0) AS results_released,
+    COALESCE(o.results_flagged, 0) AS results_flagged,
+    COALESCE(o.results_held, 0) AS results_held
+FROM validated.analytical_batches b
+LEFT JOIN controls c USING (batch_id)
+LEFT JOIN outcomes o USING (batch_id);

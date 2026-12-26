@@ -24,6 +24,7 @@ def test_schema_sql_is_non_empty_and_declares_three_layers():
         "reporting.v_qc_and_quarantine",
         "reporting.v_lab_turnaround_sla",
         "reporting.v_rerun_bottleneck_attribution",
+        "reporting.v_batch_qc",
     ):
         assert view_name in ddl
 
@@ -71,6 +72,7 @@ def test_schema_objects_exist_in_postgres(pg_conn):
         ("reporting", "v_qc_and_quarantine", "VIEW"),
         ("reporting", "v_lab_turnaround_sla", "VIEW"),
         ("reporting", "v_rerun_bottleneck_attribution", "VIEW"),
+        ("reporting", "v_batch_qc", "VIEW"),
     }
     assert expected.issubset(found)
 
@@ -122,9 +124,9 @@ def test_censored_non_detect_constraint_blocks_numeric_value(pg_conn):
                 INSERT INTO validated.results
                     (sample_id, batch_id, ingest_id, analyte_code, analyte_name,
                      result_numeric, is_non_detect, reported_lor, unit,
-                     lor_adequate, exceeds_guideline, qc_pass, review_status)
+                     lor_adequate, exceeds_guideline, qc_outcome, review_status)
                 VALUES (%s, %s, %s, 'AS_TOT', 'Arsenic Total',
-                        0.005, TRUE, 0.005, 'mg/L', TRUE, FALSE, TRUE, 'accepted');
+                        0.005, TRUE, 0.005, 'mg/L', TRUE, FALSE, 'released', 'accepted');
                 """,
             (sample_id, batch_id, ingest_id),
         )
@@ -132,7 +134,7 @@ def test_censored_non_detect_constraint_blocks_numeric_value(pg_conn):
 
 
 def test_reporting_views_compliance_small_cell_quarantine_and_tat_sla(pg_conn):
-    """End-to-end check of all four reporting views on realistic public-health fixtures."""
+    """End-to-end check of the reporting views on realistic public-health fixtures."""
     base = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 
     with pg_conn.cursor() as cur:
@@ -226,9 +228,9 @@ def test_reporting_views_compliance_small_cell_quarantine_and_tat_sla(pg_conn):
                 INSERT INTO validated.results
                     (sample_id, batch_id, ingest_id, guideline_id, analyte_code, analyte_name,
                      result_numeric, is_non_detect, reported_lor, required_lor, unit,
-                     lor_adequate, exceeds_guideline, qc_pass, review_status)
+                     lor_adequate, exceeds_guideline, qc_outcome, review_status)
                 VALUES (%s, %s, %s, %s, 'AS_TOT', 'Arsenic Total',
-                        %s, %s, %s, 0.002, 'mg/L', %s, %s, TRUE, 'accepted');
+                        %s, %s, %s, 0.002, 'mg/L', %s, %s, 'released', 'accepted');
                 """,
                 (
                     sid,
@@ -250,9 +252,9 @@ def test_reporting_views_compliance_small_cell_quarantine_and_tat_sla(pg_conn):
                 INSERT INTO validated.results
                     (sample_id, batch_id, ingest_id, guideline_id, analyte_code, analyte_name,
                      result_numeric, is_non_detect, reported_lor, required_lor, unit,
-                     lor_adequate, exceeds_guideline, qc_pass, review_status)
+                     lor_adequate, exceeds_guideline, qc_outcome, review_status)
                 VALUES (%s, %s, %s, %s, 'PB_TOT', 'Lead Total',
-                        0.002, FALSE, 0.0005, 0.001, 'mg/L', TRUE, FALSE, TRUE, 'accepted');
+                        0.002, FALSE, 0.0005, 0.001, 'mg/L', TRUE, FALSE, 'released', 'accepted');
                 """,
                 (sid, batch_id, ingest_id, guidelines["PB_TOT"]),
             )

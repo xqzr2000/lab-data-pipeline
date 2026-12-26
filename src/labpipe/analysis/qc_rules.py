@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-RULE_VERSION = "v1.0.0"
+RULE_VERSION = "v1.1.0"
 
 # Canonical concentration/physical unit conversions -> (target_unit, multiplier)
 _UNIT_CONVERSIONS: dict[tuple[str, str], Decimal] = {

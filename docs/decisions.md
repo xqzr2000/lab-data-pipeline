@@ -52,3 +52,18 @@ The main engineering decisions in this pipeline. Format per entry: **problem · 
 - **Options:** (a) Attach a synthetic, always-passing QC layer to imported data; (b) keep public results out of the validated tables; (c) allow `batch_id`, `qc_pass`, `received_at` and `sla_hours` to be `NULL`, meaning "not supplied", and count those results separately.
 - **Chosen:** Option (c) in `db/schema.sql`, `src/labpipe/pipeline/bc_ems.py` and `reporting.v_compliance_summary` (`qc_not_supplied_count`).
 - **Why:** A made-up pass is indistinguishable from a real one once it reaches a report. "Unknown" has to stay visible to the person making the decision. For the same reason, a guideline is applied only to the matrix it was published for: a river sample isn't judged as tap water.
+
+## 8. A failed QC check holds only the results it affects
+
+- **Problem:** A metals run reports many analytes for up to 20 samples. Holding the whole batch for one failed check delays good results. Releasing it lets bad ones through.
+- **Options:** (a) Hold the whole batch; (b) hold the failed analyte for every sample; (c) decide by what each check actually tells you.
+- **Chosen:** Option (c) in `src/labpipe/analysis/batch_qc.py`:
+
+| Failed check | What happens, for that analyte only |
+|---|---|
+| ICV or CCV | Results between the last passing check and the next passing one are held. If the check read high, a non-detect there is released with a flag, because a high reading can't hide the analyte. |
+| Method blank | Detected results under 5 times the blank are held. At 5 times or more they are released with a flag. Non-detects are released. |
+| LCS | Held for the whole batch. |
+| Matrix spike or duplicate | That sample's result is flagged, not held, because the sample itself may be the cause. |
+
+- **Why:** The rule should match the question each check answers. The 5-times cut-off accepts up to about 20% from contamination; a stricter lab could use 10. A missing check, or a result with no calibration check on both sides, is held rather than assumed to pass. Batch status is worked out from the checks and can't be typed in, and the database refuses to accept a held result.

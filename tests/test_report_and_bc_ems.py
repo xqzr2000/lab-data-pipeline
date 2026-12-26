@@ -166,8 +166,8 @@ def test_report_cli_writes_markdown_file(tmp_path):
     assert exit_code == 0
     content = out_path.read_text(encoding="utf-8")
     assert "# Lab Compliance & Operational Decision-Support Report" in content
-    assert "## 4. Lab Turnaround Time (TAT) & SLA Compliance" in content
-    assert "## 5. Rerun Bottleneck Attribution" in content
+    assert "## 5. Lab Turnaround Time (TAT) & SLA Compliance" in content
+    assert "## 6. Rerun Bottleneck Attribution" in content
     assert "`first_pass`" in content
     assert "`rerun`" in content
     assert "`[n<5]`" in content
@@ -181,8 +181,9 @@ def test_synthetic_report_snapshot_contains_all_sections(clean_pg):
         "## 1. Data Lineage & Provenance",
         "## 2. Public-Health Compliance",
         "## 3. Data Quality & Quarantine Queue",
-        "## 4. Lab Turnaround Time (TAT) & SLA Compliance",
-        "## 5. Rerun Bottleneck Attribution",
-        "## 6. Governance & Scope Caveats",
+        "## 4. Batch QC",
+        "## 5. Lab Turnaround Time (TAT) & SLA Compliance",
+        "## 6. Rerun Bottleneck Attribution",
+        "## 7. Governance & Scope Caveats",
     ):
         assert heading in report_md
