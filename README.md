@@ -46,8 +46,8 @@ The [roadmap](docs/roadmap.md) has the full plan.
 
 ## About this project
 
-This project showcases my data experience from working in analytical labs. I built it in collaboration
-with a team of agents: Claude, Codex and Antigravity. I set the direction and make the lab and data
+This is a working example of day-to-day lab data work: checking results, handling exceptions, and
+reporting what a test can and can't tell. I build it with a team of agents: Claude, Codex and Antigravity. I set the direction and make the lab and data
 decisions, and the agents write most of the code. That way coding doesn't hold the project up, and my
 time goes into understanding the work and being able to explain it.
 
