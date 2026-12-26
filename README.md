@@ -1,33 +1,42 @@
 # lab-data-pipeline
 
-> **Status: planning.** For now this README is the build plan. Edit it freely: sections get
-> rewritten as the code lands, and it becomes the project README once v1 runs.
+> **Status: planning (updated 2026-12-25).** For now this README and
+> [`docs/health-authority-plan.md`](docs/health-authority-plan.md) are the build plan. Edit them
+> freely: sections get rewritten as the code lands, and this becomes the project README once v1 runs.
 
-An analytical testing lab's data system, rebuilt on synthetic data: from sample login and raw
-instrument output, through a LIMS-like database, to QC checks, regulatory comparisons and a
-client report. After that comes v2: the machine learning I would add to it today.
+A public-health and analytical-lab data pipeline built in Python and PostgreSQL, aimed at **BC
+Health Authority data, analytics, and lab-informatics roles** (e.g., PHSA, VCH, Fraser Health, BC
+Cancer / BCCDC): from public monitoring records and sample login, through a LIMS-like database with
+synthetic batch QC and audit trails, to regulatory compliance checks, decision-support reporting,
+regulated ML comparisons, and audited SQL querying.
+
+See [`docs/health-authority-plan.md`](docs/health-authority-plan.md) for the full 2027 sequence
+(starting with measuring BC Health Authority requirements in `russells-scout`).
 
 ## Why this exists
 
-A testing lab turns physical samples (water, soil, ore, food) into numbers that people act on:
-is this site contaminated, is this water safe to drink, does this shipment pass? Most of the
-work between the instrument and the report is data work: parsing instrument output, validating
-it, applying decision rules, running QC statistics and comparing results against regulations.
+A public-health or analytical lab turns physical samples (water, clinical/environmental matrices,
+food) into numbers that people act on: is this water safe to drink, does this batch pass QC, can
+this result be trusted against a guideline? Most of the work between the instrument and the decision
+is data engineering and quality control: parsing, validating, applying decision rules, handling
+censored `<LOR` values, running QC statistics, and keeping a clear audit trail.
 
-I designed and ran that layer for 15 years, in VBA and SQL. This repo rebuilds it in Python and
-Postgres, on synthetic data, so the design and the reasoning can be shown in the open.
+I bring 15 years of analytical-lab data-systems experience (VBA and SQL). Rather than trying to
+reconstruct past employer work, this repo applies that domain judgment **forward** to a clean,
+modern Python + PostgreSQL pipeline built on **public Canadian/BC open data and synthetic QC**, so
+the engineering and reasoning can be shared openly without crossing privacy boundaries.
 
-## What's real, what's reconstructed
+## What's public, what's synthetic, what carries over
 
-| Real: from my lab work | Reconstructed: new for this repo |
+| From 15 years in analytical labs | New and open for this repo |
 |---|---|
-| The problems the system had to solve | All code |
-| The shape of the design and the decision rules | All data (synthetic) |
-| The domain knowledge: QC, detection limits, regulations | The database schema, names and parameters |
+| Domain judgment: QC, detection limits, regulations, auditability | All code (Python + PostgreSQL) |
+| Knowing where real lab data breaks (drift, shifting LORs, noisy flags) | 100% public Canadian/BC open datasets + public regulatory guidelines |
+| Decision-rule thinking (RPD vs. LOR, false-negative risk) | Synthetic batch-QC / LIMS layers, database schema, names and parameters |
 
 Nothing here is copied from an employer: no code, data, documents, schemas, or client, product
 or system names. Methods cited are public standard methods, and guideline values come from
-public regulations. v2 is new work, not something done at the lab, and is labelled that way.
+public regulations. v2 and v3 are new work, not something done at a past lab, and are labelled that way.
 
 ---
 
@@ -84,6 +93,7 @@ flowchart LR
 lab-data-pipeline/
 ├── README.md               # this plan, later the project story
 ├── docs/
+│   ├── health-authority-plan.md # 2027 Health Authority direction and execution sequence
 │   ├── raw-data.md         # Part A
 │   ├── client-questions.md # Part B
 │   ├── architecture.md     # the system, generalized
@@ -92,10 +102,10 @@ lab-data-pipeline/
 ├── db/
 │   └── schema.sql          # LIMS-like schema, loaded when Postgres starts
 ├── src/labpipe/
-│   ├── synth/              # synthetic data generator
-│   ├── pipeline/           # parse instrument exports → validate → load
+│   ├── synth/              # synthetic batch-QC and imperfection generator
+│   ├── pipeline/           # ingest public data + parse exports → validate → load
 │   ├── analysis/           # peak selection, calibration, QC, flag and LOR rules
-│   ├── report/             # client report
+│   ├── report/             # decision-support and compliance report
 │   └── ml/                 # v2, new work
 ├── notebooks/              # companion walkthrough notebook
 └── tests/
@@ -103,39 +113,51 @@ lab-data-pipeline/
 
 ### Roadmap
 
+See [`docs/health-authority-plan.md`](docs/health-authority-plan.md) for the full rationale and
+Fall 2027 portfolio alignment.
+
+**Step 0, measure the bar (`russells-scout`):** add BC Health Authority job-description adapters
+(PHSA, VCH, Fraser Health, etc.) in `russells-scout` and review its Phase 5 requirements report so
+v1–v3 align with real Metro Vancouver health-authority expectations.
+
 **v0, the frame:** this structure, tooling, Postgres in Codespaces, one passing test.
 
-**v1, the reconstruction** (GC-MS for organics, ICP-OES for metals):
+**v1, public data + LIMS/QC pipeline:**
 
-1. Schema: samples, requested analyses and LORs, guidelines, batches, QC samples, results,
-   qualifiers, review decisions.
-2. `synth`: sample login and guideline tables (values from public regulations).
-3. `synth`: ICP-OES result tables, then emission data.
-4. `synth`: GC-MS chromatograms and result tables, with drift, bad injections, interference,
-   transcription errors and inconsistent reviewer labels built in on purpose.
-5. `pipeline`: parse → validate → load.
-6. `analysis`: peak selection, calibration and batch QC.
-7. `analysis` + `report`: duplicate rule, LOR logic, exceedances, the client report.
-8. Companion notebook.
+1. Verify and ingest 100% public, license-cleared Canadian/BC monitoring data and published
+   regulatory guidelines (e.g., Health Canada drinking water, BC CSR / water quality).
+2. Schema: samples, requested analyses and LORs, guidelines, batches, QC samples, results,
+   qualifiers (`<LOR`, flags), review decisions, and audit trail.
+3. `synth`: synthetic batch-QC layer (calibration checks, blanks, LCS, MS/MSD, lab duplicates,
+   drift, interference, transcription mismatches, and noisy reviewer flags).
+4. `pipeline`: ingest/parse → validate → load.
+5. `analysis`: batch QC, duplicate rule (RPD vs. LOR), per-cell LOR adequacy, and exceedances.
+6. `report`: auditable compliance and decision-support report + companion walkthrough notebook.
 
-**v1.x:** LC-MS/MS and ICP-MS, following the same pattern.
+**v1.x:** additional instrument/method patterns (e.g., LC-MS/MS, ICP-MS) as needed.
 
-**v2, what I'd add today** (pick one first):
+**v2, regulated ML & governance** (pick one first):
 
-- **ML vs rules:** train a classifier on the synthetic review decisions and compare it with the
-  rule set on precision and recall, listing every disagreement.
+- **ML vs rules:** train a triage classifier on synthetic review decisions and compare it against
+  deterministic QC rules on precision, recall, calibration, and every disagreement—including
+  explicit false-negative risk analysis.
 - **Drift and anomaly detection** on QC samples over time, with alerts.
-- *(later)* An agent that answers lab questions in SQL over the schema.
+
+**v3, audited SQL agent bridge:**
+
+- Connect `Russells_BaseAgent` (Jack's read-only SQL MCP analyst) to answer verifiable, logged
+  decision-support questions over the public database.
 
 ### Open questions
 
+- [ ] Which public Canadian/BC open dataset(s) and guideline sets (e.g. BC EMS water quality,
+      Health Canada drinking water, BC CSR, CCME) best anchor v1?
+- [ ] What specific SQL/BI/governance skills show up most in `russells-scout`'s BC Health Authority
+      Phase 5 requirements report?
 - [ ] Interference removal: which techniques go in (collision/reaction cell, chemical
       pretreatment, cleanup…)?
-- [ ] Which decisions did the code make, and which did an analyst make?
-- [ ] Which human labels were stored in the database, and which lived only on paper or in
-      people's heads?
-- [ ] How consistent were reviewers with each other?
-- [ ] Which public guideline sets to model (e.g. CCME, BC CSR, Health Canada drinking water)?
+- [ ] Which decisions should stay strictly rule-based versus assisted by ML triage?
+- [ ] What privacy checklist must pass before flipping this repository from private to public?
 
 ---
 
@@ -158,7 +180,7 @@ DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest
 
 ## Ground rules
 
-- **Synthetic data only.** No real results, even anonymized.
-- **Nothing copied.** Every file is written from scratch.
+- **Public open data + synthetic QC only.** No employer, client, or private clinical results—even anonymized.
+- **Nothing copied.** Every file is written from scratch from public methods and public guidelines.
 - **Generic names.** No employer, client, product, system or instrument identifiers.
 - `.gitignore` blocks spreadsheet, database and instrument data file types as a safety net.
