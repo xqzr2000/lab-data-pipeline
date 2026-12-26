@@ -47,17 +47,10 @@ The [roadmap](docs/roadmap.md) has the full plan.
 ## About this project
 
 This is a working example of day-to-day lab data work: checking results, handling exceptions, and
-reporting what a test can and can't tell. I build it with a team of agents: Claude, Codex and Antigravity. I set the direction and make the lab and data
-decisions, and the agents write most of the code. That way coding doesn't hold the project up, and my
-time goes into understanding the work and being able to explain it.
-
-I practise coding separately, by hand. My study notebooks
-([math for data science](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4DS_Notes_Done.ipynb),
-[math for machine learning](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4ML_Notes_Done.ipynb)) hold code I wrote, had reviewed, corrected,
-and explained in my own words.
+reporting what a test can and can't tell. I build it with a [team of agents: Claude, Codex and Antigravity](https://github.com/xqzr2000#who-we-are).
 
 Everything here comes from public methods, public guidelines and synthetic data, with no proprietary
-or confidential material. More about me is on [my GitHub homepage](https://github.com/xqzr2000).
+or confidential material.
 
 ## Getting started
 
