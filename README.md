@@ -46,11 +46,21 @@ The [roadmap](docs/roadmap.md) has the full plan.
 
 ## About this project
 
-This is a working example of day-to-day lab data work: checking results, handling exceptions, and
-reporting what a test can and can't tell. I build it with a [team of agents: Claude, Codex and Antigravity](https://github.com/xqzr2000#who-we-are).
+This project is about the pipeline itself: the system between a lab's raw results and the people
+who use them. It applies the same checks to every result, holds back what fails, and records why,
+so the analysis that follows starts from data whose limits are known. I build it with a
+[team of agents: Claude, Codex and Antigravity](https://github.com/xqzr2000#who-we-are).
 
-Everything here comes from public methods, public guidelines and synthetic data, with no proprietary
-or confidential material.
+### Sources
+
+The test results are synthetic, with errors added on purpose. The limits and methods behind them
+are published:
+
+- **Drinking-water limits:** Health Canada, [Guidelines for Canadian Drinking Water Quality](https://www.canada.ca/en/health-canada/services/environmental-workplace-health/reports-publications/water-quality/guidelines-canadian-drinking-water-quality-summary-table.html), December 2025
+- **Test methods:** US EPA [200.8](https://www.epa.gov/homeland-security-research/epa-method-2008-determination-trace-elements-waters-and-wastes) (arsenic, lead, manganese), [200.7](https://www.epa.gov/sites/default/files/2015-08/documents/method_200-7_rev_4-4_1994.pdf) (copper, iron) and [300.0](https://www.epa.gov/cwa-methods/approved-cwa-test-methods-inorganic-non-metals) (nitrate)
+- **Next, real BC data:** the province's [Environmental Monitoring Data System](https://www2.gov.bc.ca/gov/content/environment/research-monitoring-reporting/monitoring/environmental-monitoring-data-system), under the [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61)
+
+Nothing here is proprietary or confidential.
 
 ## Getting started
 
