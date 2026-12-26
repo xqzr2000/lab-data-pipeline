@@ -1,17 +1,20 @@
 # lab-data-pipeline
 
-> **Status: planning (updated 2026-12-25).** For now this README and
-> [`docs/health-authority-plan.md`](docs/health-authority-plan.md) are the build plan. Edit them
-> freely: sections get rewritten as the code lands, and this becomes the project README once v1 runs.
+> **Status: v1 implemented and verified against PostgreSQL 16 (2026-12-25).** Start with the
+> [executed walkthrough notebook](notebooks/01_v1_walkthrough.ipynb),
+> [architecture](docs/architecture.md), [design decisions](docs/decisions.md), or the
+> [2027 Health Authority plan](docs/health-authority-plan.md). v2 (regulated ML vs. rules) and
+> v3 (audited SQL agent bridge) remain planned.
 
 A public-health and analytical-lab data pipeline built in Python and PostgreSQL, aimed at **BC
 Health Authority data, analytics, and lab-informatics roles** (e.g., PHSA, VCH, Fraser Health, BC
-Cancer / BCCDC): from public monitoring records and sample login, through a LIMS-like database with
-synthetic batch QC and audit trails, to regulatory compliance checks, decision-support reporting,
-regulated ML comparisons, and audited SQL querying.
+Cancer / BCCDC): from public monitoring records (BC EMS / EnMoDs CSV format) and published Health
+Canada drinking-water guidelines, through a three-schema PostgreSQL warehouse
+(`raw` → `validated` → `reporting`) with synthetic batch QC, quarantine routing, and audit trails,
+to BI-ready SQL views and an auditable Decision-Support & Compliance report.
 
 See [`docs/health-authority-plan.md`](docs/health-authority-plan.md) for the full 2027 sequence
-(starting with measuring BC Health Authority requirements in `russells-scout`).
+(including measuring BC Health Authority requirements in `russells-scout`).
 
 ## Why this exists
 
@@ -182,8 +185,13 @@ uv run pytest
 ```bash
 uv sync --all-groups
 docker compose -f .devcontainer/docker-compose.yml up -d db
-DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest
+DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run pytest -v
+DATABASE_URL=postgresql://lab:lab@localhost:5432/lab uv run python -m labpipe.report.cli --reset-schema
 ```
+
+To run against a BC EMS / EnMoDs water-quality CSV export instead of the seeded synthetic generator,
+pass `--bc-ems-csv path/to/export.csv` (see `tests/fixtures/bc_ems_sample.csv` for the expected
+column structure).
 
 ## Ground rules
 
