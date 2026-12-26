@@ -1,6 +1,6 @@
 # Current Handoff · lab-data-pipeline
 
-**Updated:** 2026-12-26. Code checked at commit `8a01017`.
+**Updated:** 2026-12-26. Code checked at commit `c3f11c6`.
 **Who has it now:** nobody. The next task is free to take.
 
 How we hand over is in [`AGENTS.md`](../AGENTS.md#handing-over-between-claude-and-antigravity). Replace this file in place; don't add a log to it.
@@ -26,14 +26,16 @@ A reviewer can order a rerun, or release a held result with a flag and a written
 
 ## After that, in order
 
+The generated report stays as it is for now: compliance and lab operations in one file. That is temporary. Build the pipeline further before redesigning it, and agree the design with Russell before saving a sample in `docs/` and linking it from the README. It should differ from any real lab's report and still read as realistic.
+
 1. **Harden ingest,** with a failing test first for each: quarantine a `<` value that disagrees with its LOR field; quarantine `NaN` and `Infinity` instead of aborting the load; make reloading the same file safe.
-2. **Load a real BC Data Catalogue export** with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
+2. **Load a real BC Data Catalogue export.** The adapter can't read one yet: old EMS files write dates as `20250416110000`, and EnMoDS files, which replaced them in 2026, use other column names (`Location_ID`, `Observed_Date_Time`, `Observed_Property_Name`, `Result_Value`; see `bcgov/renmods`). Then load it with matching source-water guidelines, and review the turbidity threshold (the published limits depend on filtration type).
 3. **One dashboard page** (Power BI or Tableau) on the `reporting` views. Not designed yet.
 
 ## What is built
 
 - Three-schema PostgreSQL DDL and reporting views; Health Canada guideline thresholds; QC, `<LOR` and duplicate rules; seeded synthetic generator; ingest, quarantine and audit pipeline; BC EMS / EnMoDs CSV adapter; Markdown report and CLI; architecture and decision docs; walkthrough notebook.
-- **Imported public data carries no invented fields.** If the source has no batch QC, received time, SLA, region or matrix, those stay empty or "Not stated". `qc_pass` is `NULL`, and a guideline is applied only when its matrix matches the sample's. Real EMS / EnMoDs exports therefore load without a guideline comparison until source-water guidelines are added.
+- **Imported public data carries no invented fields.** If the source has no batch QC, received time, SLA, region or matrix, those stay empty or "Not stated". `qc_pass` is `NULL`, and a guideline is applied only when its matrix matches the sample's. Once the adapter can read real exports, they will load without a guideline comparison until source-water guidelines are added.
 - **Batch QC is calculated, not supplied.** `analysis/batch_qc.py` decides `released`, `released_with_flag` or `held` per result from the batch's checks and run order. Rules are in `docs/decisions.md` (decision 8).
 - `db/schema.sql` changed after PR #4 without a migration: recreate older local databases with `--reset-schema`.
 
@@ -41,11 +43,13 @@ A reviewer can order a rerun, or release a held result with a flag and a written
 
 | Check | Result | When |
 |---|---|---|
-| `uv run ruff check .` | Passed | 2026-12-26, at `8a01017` |
-| `uv run pytest` with `DATABASE_URL` (PostgreSQL 16) | 50 passed | 2026-12-26, at `8a01017` |
+| `uv run ruff check .` | Passed | 2026-12-26, at `c3f11c6` |
+| `uv run pytest` with `DATABASE_URL` (PostgreSQL 16) | 50 passed | 2026-12-26, at `c3f11c6` |
 | `uv run pytest` without a database | 38 passed, 12 skipped | 2026-12-26, at `8a01017` |
-| Report CLI with `--reset-schema --seed 20261225 --n-samples 36` | Passed | Earlier on 2026-12-26, not rerun at `8a01017` |
+| Report CLI with `--reset-schema --seed 20261225 --n-samples 36` | Passed | 2026-12-26, at `c3f11c6` |
 | `notebooks/01_v1_walkthrough.ipynb`, end to end | Passed | Earlier on 2026-12-26, not rerun at `8a01017` |
+
+Two bugs were reproduced at `c3f11c6`: a second load of the same data took the results from 216 to 432, and one `NaN` or `Infinity` result aborted the load. The README lists both as known gaps; remove that line in the PR that fixes them.
 
 **Not built or checked:** loading a real BC export (only a made-up file in the same format), the v2 comparison of ML and rules (`src/labpipe/ml/`), and the v3 SQL agent bridge.
 
