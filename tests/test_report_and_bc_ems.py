@@ -39,6 +39,45 @@ def test_bc_ems_csv_adapter_parses_non_detects_and_preserves_dirty_units():
     assert last.unit_raw == "mg/kg"
 
 
+EMS_COLUMNS = (
+    "EMS_ID,REQUISITION_ID,COLLECTION_START,PARAMETER,RESULT_LETTER,RESULT,UNIT,"
+    "METHOD_DETECTION_LIMIT,MDL_UNIT\n"
+)
+
+
+def _write_ems(tmp_path, *rows: str) -> Path:
+    path = tmp_path / "ems.csv"
+    path.write_text(EMS_COLUMNS + "\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_bc_ems_adapter_invents_nothing_the_file_does_not_state(tmp_path):
+    path = _write_ems(tmp_path, "T1,R1,2026-06-01 09:00:00,Lead Total,,0.002,mg/L,0.0005,mg/L")
+    dataset = load_bc_ems_csv(path)
+    assert dataset.batches == ()
+    assert dataset.qc_controls == ()
+    assert dataset.raw_rows[0].batch_code is None
+    sample = dataset.samples[0]
+    assert (sample.health_region, sample.matrix) == ("Not stated", "other")
+    assert (sample.received_at, sample.released_at, sample.sla_hours) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("unit", "mdl", "mdl_unit", "expected"),
+    [
+        ("mg/L", "0.5", "ug/L", "0.0005"),
+        ("ug/L", "0.0005", "mg/L", "0.5"),
+        ("mg/L", "0.0005", "mg/L", "0.0005"),
+        ("mg/L", "0.5", "mg/kg", None),
+    ],
+)
+def test_bc_ems_detection_limit_is_converted_to_the_result_unit(
+    tmp_path, unit, mdl, mdl_unit, expected
+):
+    path = _write_ems(tmp_path, f"T1,R1,2026-06-01,Lead Total,,2,{unit},{mdl},{mdl_unit}")
+    assert load_bc_ems_csv(path).raw_rows[0].lor_raw == expected
+
+
 @pytest.fixture()
 def clean_pg():
     if not DATABASE_URL:
@@ -77,6 +116,33 @@ def test_bc_ems_csv_runs_end_to_end_into_postgres_and_report(clean_pg):
     assert "Arsenic Total (`AS_TOT`)" in report_md
     assert "20.00%" in report_md
     assert "`[n<5]`" in report_md
+
+
+def test_public_data_loads_as_qc_unknown_with_no_guideline_or_turnaround(clean_pg, tmp_path):
+    rows = [f"T1,R{i},2026-06-0{i},Lead Total,,0.020,mg/L,0.5,ug/L" for i in range(1, 6)]
+    path = _write_ems(tmp_path, *rows, "T1,R6,,Lead Total,,0.002,mg/L,0.5,ug/L")
+    summary = run_ingest_pipeline(clean_pg, load_bc_ems_csv(path))
+
+    # The undated row is quarantined, not given a date
+    assert summary.accepted_results == 5
+    assert summary.quarantine_by_reason == {"MISSING_REQUIRED_FIELD": 1}
+
+    with clean_pg.cursor() as cur:
+        cur.execute("SELECT DISTINCT qc_pass, batch_id, guideline_id FROM validated.results;")
+        assert cur.fetchall() == [(None, None, None)]
+        cur.execute(
+            """
+            SELECT health_region, matrix, total_results, exceedance_count,
+                   inconclusive_lor_count, qc_not_supplied_count
+            FROM reporting.v_compliance_summary;
+            """
+        )
+        assert cur.fetchall() == [("Not stated", "other", 5, 0, 0, 5)]
+        cur.execute("SELECT COUNT(*) FROM reporting.v_lab_turnaround_sla;")
+        assert cur.fetchone() == (0,)
+
+    report_md = generate_markdown_report(clean_pg)
+    assert "| Not stated | `other` | Lead Total (`PB_TOT`) | None | 5 | 0 | 0 / — | — | — | 5 |" in report_md
 
 
 def test_report_cli_writes_markdown_file(tmp_path):

@@ -44,4 +44,11 @@ Experience-backed engineering decisions carried forward from 15 years in analyti
 - **Problem:** Early planning included generating synthetic GC-MS chromatograms and peak-picking algorithms alongside the relational LIMS schema.
 - **Options:** (a) Build synthetic signal processing in v1; (b) focus v1 on relational modeling, quarantine/QC rules, public drinking-water guidelines, and lab operational Decision Support views (turnaround time split across analytical, review-wait, and release-lag stages + rerun bottleneck attribution).
 - **Chosen:** Option (b), decided 2026-12-25.
-- **Why:** BC Health Authority lab-informatics and decision-support teams deal every day with SQL governance, QC exceptions, turnaround SLAs, and rerun backlogs. Adding four lifecycle timestamps to `validated.samples` delivered high-value operational analytics over the exact same tables without stretching scope.
+- **Why:** Lab-informatics and decision-support work centres on SQL governance, QC exceptions, turnaround SLAs, and rerun backlogs. Adding four lifecycle timestamps to `validated.samples` delivered high-value operational analytics over the exact same tables without stretching scope.
+
+## 7. Leave QC empty when the source has none, instead of filling it in
+
+- **Problem:** Public monitoring exports publish results and detection limits, but not lab batch QC or turnaround times. A schema that requires them forces the loader to invent values.
+- **Options:** (a) Attach a synthetic, always-passing QC layer to imported data; (b) keep public results out of the validated tables; (c) allow `batch_id`, `qc_pass`, `received_at` and `sla_hours` to be `NULL`, meaning "not supplied", and count those results separately.
+- **Chosen:** Option (c) in `db/schema.sql`, `src/labpipe/pipeline/bc_ems.py` and `reporting.v_compliance_summary` (`qc_not_supplied_count`).
+- **Why:** A made-up pass is indistinguishable from a real one once it reaches a report. "Unknown" has to stay visible to the person making the decision. For the same reason, a guideline is applied only to the matrix it was published for: a river sample isn't judged as tap water.

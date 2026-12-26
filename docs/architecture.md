@@ -1,6 +1,6 @@
 # Architecture (v1)
 
-`lab-data-pipeline` is structured around a three-schema PostgreSQL 16 governance boundary (`raw` → `validated` → `reporting`) designed for BC Health Authority lab-informatics and operational decision-support workflows.
+`lab-data-pipeline` is structured around a three-schema PostgreSQL 16 governance boundary (`raw` → `validated` → `reporting`) designed for public-health lab informatics and operational decision support.
 
 ## End-to-end flow
 
@@ -27,9 +27,9 @@ flowchart LR
 |---|---|---|
 | **Schema & BI Views** | `db/schema.sql` | Declares `raw`, `validated`, and `reporting` schemas, check constraints, indexes, and four BI-ready SQL views. |
 | **Schema Loader** | `src/labpipe/pipeline/db.py` | Loads and applies `db/schema.sql` cleanly against PostgreSQL 16. |
-| **Public Guidelines** | `src/labpipe/pipeline/guidelines.py` | Stores 12 verified Health Canada *Guidelines for Canadian Drinking Water Quality* (Dec 2025) thresholds and idempotently seeds `validated.guidelines`. |
+| **Public Guidelines** | `src/labpipe/pipeline/guidelines.py` | Stores 12 Health Canada *Guidelines for Canadian Drinking Water Quality* (Dec 2025) thresholds and idempotently seeds `validated.guidelines`. |
 | **QC & Compliance Rules** | `src/labpipe/analysis/qc_rules.py` | Pure, unit-tested rules: method blanks, spike/CCV recovery windows, LOR-aware duplicate evaluation (`rpd_above_lor` vs. `abs_diff_near_lor`), three-valued `<LOR` compliance, and raw value/unit parsing (`ug/L → mg/L`). |
-| **BC Open-Data Adapter** | `src/labpipe/pipeline/bc_ems.py` | Parses BC EMS / EnMoDs water-quality CSV exports (`RESULT_LETTER='<'`, `METHOD_DETECTION_LIMIT`, parameter mapping) with an explicitly labeled synthetic QC/operational overlay. |
+| **BC Open-Data Adapter** | `src/labpipe/pipeline/bc_ems.py` | Parses BC EMS / EnMoDs water-quality CSV exports (`RESULT_LETTER='<'`, `METHOD_DETECTION_LIMIT`, `MDL_UNIT` conversion, parameter mapping). Adds no QC, turnaround, region or matrix values that the file doesn't state. |
 | **Synthetic Generator** | `src/labpipe/synth/generator.py` | Produces deterministic synthetic BC drinking-water batches with intentional failure modes (bad units, corrupt strings, duplicate rows, failed ICP-MS batch, elevated-LOR dilution, small-cell region, and rerun-driven SLA breaches). |
 | **Ingest & Quarantine** | `src/labpipe/pipeline/ingest.py` | Stages raw rows verbatim with SHA-256 lineage, validates without silent drops, routes exceptions to `validated.quarantine_queue`, and logs lifecycle actions in `validated.audit_log`. |
 | **Decision-Support Report** | `src/labpipe/report/decision_support.py`, `src/labpipe/report/cli.py` | Queries `raw.ingest_batches` and all four `reporting.*` views into a reproducible Markdown report. |
@@ -38,4 +38,4 @@ flowchart LR
 
 - **Public regulatory data:** Health Canada Drinking Water Quality Guidelines (MAC / AO / OG).
 - **Public-schema water monitoring:** BC EMS / EnMoDs CSV format (Open Government Licence – British Columbia when run against official BC Data Catalogue exports; checked-in `tests/fixtures/bc_ems_sample.csv` is explicitly synthetic).
-- **Synthetic operational & QC layers:** Batch QC controls, turnaround timestamps, and quarantine workflows are synthetic and labeled as such. No employer code, schemas, or private clinical data exist in this repository.
+- **Synthetic operational & QC layers:** Batch QC controls and turnaround timestamps exist only in the synthetic dataset. Imported public data keeps them empty. The repository contains no proprietary code or schemas and no private clinical data.

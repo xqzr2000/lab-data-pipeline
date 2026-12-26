@@ -37,6 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional BC EMS/EnMoDs CSV path; if omitted, uses the seeded synthetic dataset.",
     )
     parser.add_argument(
+        "--source-license",
+        default="Not stated",
+        help="Licence to record for the --bc-ems-csv file, as published by its source.",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=20261225,
@@ -64,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.bc_ems_csv is not None:
-        dataset = load_bc_ems_csv(args.bc_ems_csv)
+        dataset = load_bc_ems_csv(args.bc_ems_csv, source_license=args.source_license)
     else:
         dataset = generate_synthetic_lab_dataset(seed=args.seed, n_samples=args.n_samples)
 

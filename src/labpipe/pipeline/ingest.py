@@ -184,6 +184,7 @@ def run_ingest_pipeline(
 
         # 3. Load samples (including lifecycle timestamps for TAT/SLA reporting)
         sample_id_map: dict[str, int] = {}
+        sample_matrix = {s.sample_code: s.matrix for s in dataset.samples}
         for sample in dataset.samples:
             cur.execute(
                 """
@@ -295,7 +296,10 @@ def run_ingest_pipeline(
             if not sample_code or sample_code not in sample_id_map:
                 _quarantine(
                     "MISSING_REQUIRED_FIELD",
-                    f"Missing or unregistered sample_code='{row.sample_code}'",
+                    (
+                        f"Missing or unregistered sample_code='{row.sample_code}' "
+                        f"(collected_at='{row.collected_at_raw}')"
+                    ),
                     "error",
                 )
                 rejected_to_quarantine += 1
@@ -343,7 +347,10 @@ def run_ingest_pipeline(
             seen_keys.add(pair_key)
 
             # Rule D: guideline lookup, LOR adequacy, and batch QC propagation
+            # A guideline applies only to the matrix it was published for.
             guideline_spec = primary_guidelines.get(analyte_code)
+            if guideline_spec and guideline_spec.matrix != sample_matrix[sample_code]:
+                guideline_spec = None
             guideline_id = (
                 guideline_ids.get((guideline_spec.analyte_code, guideline_spec.limit_type))
                 if guideline_spec
@@ -359,8 +366,13 @@ def run_ingest_pipeline(
                 guideline_threshold=guideline_spec.threshold_value if guideline_spec else None,
             )
 
-            qc_pass = batch_qc_status.get(row.batch_code) == "pass"
-            review_status = "accepted" if qc_pass else "rerun_requested"
+            # qc_pass stays None when the source supplies no batch QC: unknown, not passed.
+            qc_pass = (
+                None
+                if row.batch_code is None
+                else batch_qc_status.get(row.batch_code) == "pass"
+            )
+            review_status = "rerun_requested" if qc_pass is False else "accepted"
             qualifier = "<LOR" if parsed.is_non_detect else (row.qualifier_raw or None)
 
             cur.execute(
@@ -376,7 +388,7 @@ def run_ingest_pipeline(
                 """,
                 (
                     sample_id_map[sample_code],
-                    batch_id_map[row.batch_code],
+                    None if row.batch_code is None else batch_id_map[row.batch_code],
                     ingest_id,
                     raw_row_id,
                     guideline_id,
@@ -396,7 +408,7 @@ def run_ingest_pipeline(
                 ),
             )
 
-            if not qc_pass:
+            if qc_pass is False:
                 qc_held_results += 1
                 _quarantine(
                     "QC_BATCH_FAILED",

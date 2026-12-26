@@ -40,7 +40,7 @@ def fetch_report_snapshot(conn: Any) -> ReportSnapshot:
                guideline_set, limit_type, threshold_value, unit,
                suppressed_small_cell, total_results, non_detect_count,
                inadequate_lor_count, exceedance_count, inconclusive_lor_count,
-               exceedance_rate_pct
+               exceedance_rate_pct, qc_not_supplied_count
         FROM reporting.v_compliance_summary
         ORDER BY health_region, analyte_code;
         """,
@@ -126,19 +126,20 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
             "",
             (
                 "FIPPA-style disclosure control: regional analyte cells with `n < 5` are suppressed (`[n<5]`). "
-                "Results whose `<LOR` sits above the guideline threshold are counted as inconclusive rather than compliant."
+                "Results whose `<LOR` sits above the guideline threshold are counted as inconclusive rather than compliant. "
+                "`QC not supplied` counts results whose source published no batch QC."
             ),
             "",
         ]
     )
 
     if not snapshot.compliance_rows:
-        lines.append("_No accepted, QC-passing compliance results available._")
+        lines.append("_No accepted results available._")
     else:
         lines.extend(
             [
-                "| Region | Analyte | Guideline | Total | `<LOR` | Elevated LOR / Inconclusive | Exceedances | Exceedance % |",
-                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+                "| Region | Matrix | Analyte | Guideline | Total | `<LOR` | Elevated LOR / Inconclusive | Exceedances | Exceedance % | QC not supplied |",
+                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for r in snapshot.compliance_rows:
@@ -147,17 +148,22 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
                 if r["threshold_value"] is not None
                 else "None"
             )
+            region = f"{r['health_region']} | `{r['matrix']}`"
             if r["suppressed_small_cell"]:
                 lines.append(
-                    f"| {r['health_region']} | {r['analyte_name']} (`{r['analyte_code']}`) | "
-                    f"{g_label} | `[n<5]` | `[n<5]` | `[n<5]` | `[n<5]` | `[n<5]` |"
+                    f"| {region} | {r['analyte_name']} (`{r['analyte_code']}`) | "
+                    f"{g_label} | `[n<5]` | `[n<5]` | `[n<5]` | `[n<5]` | `[n<5]` | `[n<5]` |"
                 )
             else:
+                has_guideline = r["threshold_value"] is not None
+                exceedances = r["exceedance_count"] if has_guideline else None
+                inconclusive = r["inconclusive_lor_count"] if has_guideline else None
                 lines.append(
-                    f"| {r['health_region']} | {r['analyte_name']} (`{r['analyte_code']}`) | "
+                    f"| {region} | {r['analyte_name']} (`{r['analyte_code']}`) | "
                     f"{g_label} | {r['total_results']} | {r['non_detect_count']} | "
-                    f"{r['inadequate_lor_count']} / {r['inconclusive_lor_count']} | "
-                    f"{r['exceedance_count']} | {_fmt(r['exceedance_rate_pct'], '%')} |"
+                    f"{r['inadequate_lor_count']} / {_fmt(inconclusive)} | "
+                    f"{_fmt(exceedances)} | {_fmt(r['exceedance_rate_pct'], '%')} | "
+                    f"{r['qc_not_supplied_count']} |"
                 )
 
     lines.extend(
@@ -249,7 +255,8 @@ def render_markdown_report(snapshot: ReportSnapshot) -> str:
             "## 6. Governance & Scope Caveats",
             "",
             "- Regulatory thresholds are published Health Canada *Guidelines for Canadian Drinking Water Quality* (Dec 2025).",
-            "- Batch QC records and turnaround-time timestamps in v1 are synthetic operational layers built to test LIMS rules and decision-support views; no employer or private clinical data is used.",
+            "- Batch QC records and turnaround times come only from the synthetic dataset. Imported public monitoring data has neither, and nothing is filled in for it. No proprietary or private clinical data is used.",
+            "- A guideline is applied only when its matrix matches the sample's.",
             "- Failed-QC batch results are held out of `reporting.v_compliance_summary` and tracked in `validated.quarantine_queue`.",
             "",
         ]

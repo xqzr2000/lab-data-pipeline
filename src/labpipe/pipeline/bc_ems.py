@@ -3,28 +3,26 @@
 Reads CSV exports following the Province of British Columbia Environmental Monitoring
 System (EMS) / EnMoDs column conventions (as exposed by bcgov/rems & bcgov/renmods
 under the Open Government Licence - British Columbia) and adapts them into the
-pipeline's RawResultRow + batch/sample contract.
+pipeline's raw-row and sample contract.
 
-Because public environmental monitoring exports do not include internal lab batch-QC
-or turnaround timestamps, this adapter attaches an explicitly synthetic operational
-and QC overlay when building a SyntheticDataset for end-to-end PostgreSQL runs.
+Public monitoring exports carry no lab batch QC or turnaround times, so none are added:
+batch, QC result, received time and SLA stay empty. A region or matrix the file doesn't
+state is recorded as "Not stated" / "other" rather than guessed.
 """
 
 from __future__ import annotations
 
 import csv
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from labpipe.analysis.qc_rules import evaluate_blank, evaluate_duplicate, evaluate_recovery
-from labpipe.synth.generator import (
-    ANALYTE_CONFIG,
-    RawResultRow,
-    SyntheticBatchSpec,
-    SyntheticDataset,
-    SyntheticQcSpec,
-    SyntheticSampleSpec,
+from labpipe.analysis.qc_rules import unit_factor
+from labpipe.synth.generator import RawResultRow, SyntheticDataset, SyntheticSampleSpec
+
+NOT_STATED = "Not stated"
+KNOWN_MATRICES = frozenset(
+    {"drinking_water", "surface_water", "groundwater", "wastewater", "soil", "food", "other"}
 )
 
 # Canonical BC EMS parameter names (case-insensitive) -> internal analyte_code
@@ -51,100 +49,83 @@ BC_EMS_PARAMETER_MAP: dict[str, str] = {
 }
 
 
-def _parse_collection_dt(raw: str | None, fallback: datetime) -> datetime:
-    if not raw or not raw.strip():
-        return fallback
+def _parse_collection_dt(raw: str) -> datetime | None:
+    """Parse COLLECTION_START, or return None if it is blank or unreadable."""
     text = raw.strip().replace("/", "-")
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(text, fmt).replace(tzinfo=UTC)
-        except ValueError:
-            continue
     try:
         dt = datetime.fromisoformat(text)
-        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
     except ValueError:
-        return fallback
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _lor_in_result_unit(mdl_raw: str, mdl_unit: str, unit: str) -> str:
+    """Express METHOD_DETECTION_LIMIT in the result's unit; EMS often reports them differently.
+
+    Returns "" when the two units can't be reconciled, so the row is never judged
+    against a detection limit in the wrong unit.
+    """
+    if not mdl_raw or not mdl_unit or mdl_unit == unit:
+        return mdl_raw
+    mdl_factor, factor = unit_factor(mdl_unit, "mg/L"), unit_factor(unit, "mg/L")
+    if mdl_factor is None or factor is None:
+        return ""
+    try:
+        return format((Decimal(mdl_raw) * mdl_factor / factor).normalize(), "f")
+    except InvalidOperation:
+        return mdl_raw
 
 
 def load_bc_ems_csv(
     csv_path: Path,
     *,
     source_name: str = "bc_ems_csv_import",
-    source_license: str = "Open Government Licence - British Columbia",
-    default_region: str = "Lower Mainland",
-    default_matrix: str = "drinking_water",
+    source_license: str = NOT_STATED,
 ) -> SyntheticDataset:
     """Parse a BC EMS / EnMoDs-formatted CSV into a pipeline-ready dataset.
 
-    Notes on BC EMS conventions:
     - Non-detects place '<' in RESULT_LETTER while RESULT holds the detection limit.
-    - Unrecognized parameters or malformed units are preserved verbatim so the
-      ingestion pipeline routes them to validated.quarantine_queue rather than
-      silently dropping rows.
+    - Unrecognized parameters and units are kept verbatim so ingest quarantines them.
+    - A sample with no readable collection date isn't registered, so its rows are
+      quarantined rather than given a date.
+    - HEALTH_REGION and MATRIX are optional extra columns, not part of a standard export.
     """
-    analyte_by_code = {str(cfg["code"]): cfg for cfg in ANALYTE_CONFIG}
-    fallback_dt = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
-
     raw_rows: list[RawResultRow] = []
     samples_by_code: dict[str, SyntheticSampleSpec] = {}
 
-    with csv_path.open("r", encoding="utf-8", newline="") as fh:
-        reader = csv.DictReader(fh)
-        for idx, rec in enumerate(reader, start=1):
-            ems_id = (rec.get("EMS_ID") or "").strip()
-            req_id = (rec.get("REQUISITION_ID") or "").strip()
-            col_raw = (rec.get("COLLECTION_START") or "").strip()
-            param_raw = (rec.get("PARAMETER") or "").strip()
-            res_letter = (rec.get("RESULT_LETTER") or "").strip()
-            res_val = (rec.get("RESULT") or "").strip()
-            mdl_raw = (rec.get("METHOD_DETECTION_LIMIT") or "").strip()
-            unit_raw = (rec.get("UNIT") or "").strip()
-            method_raw = (rec.get("ANALYTICAL_METHOD") or "BC-EMS-STD").strip()
-            region = (rec.get("HEALTH_REGION") or default_region).strip() or default_region
-            matrix = (rec.get("MATRIX") or default_matrix).strip() or default_matrix
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
+        for idx, rec in enumerate(csv.DictReader(fh), start=1):
 
-            sample_code = f"{ems_id}-{req_id}" if (ems_id and req_id) else (req_id or ems_id)
-            analyte_code = BC_EMS_PARAMETER_MAP.get(param_raw.lower(), param_raw)
+            def col(name: str, _rec: dict[str, str | None] = rec) -> str:
+                return (_rec.get(name) or "").strip()
 
-            # In BC EMS, RESULT_LETTER='<' indicates a non-detect censored at MDL/RESULT
-            if res_letter == "<" and res_val and not res_val.startswith("<"):
-                result_raw = f"<{res_val}"
-                qualifier_raw = "<LOR"
-            else:
-                result_raw = res_val
-                qualifier_raw = res_letter
+            ems_id, req_id = col("EMS_ID"), col("REQUISITION_ID")
+            sample_code = "-".join(part for part in (ems_id, req_id) if part)
+            matrix = col("MATRIX") if col("MATRIX") in KNOWN_MATRICES else "other"
+            param_raw = col("PARAMETER")
+            letter, result, unit = col("RESULT_LETTER"), col("RESULT"), col("UNIT")
+            non_detect = letter == "<"
 
-            lor_raw = mdl_raw or (res_val if res_letter == "<" else "")
-
-            cfg = analyte_by_code.get(analyte_code)
-            inst = str(cfg["instrument"]) if cfg else "ICP-MS"
-            batch_code = {
-                "ICP-MS": "BC-EMS-BATCH-ICPMS",
-                "ICP-OES": "BC-EMS-BATCH-ICPOES",
-                "ION-CHROMATOGRAPHY": "BC-EMS-BATCH-IC",
-            }.get(inst, "BC-EMS-BATCH-ICPMS")
-
-            if sample_code and sample_code not in samples_by_code:
-                collected = _parse_collection_dt(col_raw, fallback_dt)
-                received = collected + timedelta(hours=3)
-                analyzed = received + timedelta(hours=14)
-                reviewed = analyzed + timedelta(hours=6)
-                released = reviewed + timedelta(hours=2)
+            collected = _parse_collection_dt(col("COLLECTION_START"))
+            if sample_code and collected and sample_code not in samples_by_code:
                 samples_by_code[sample_code] = SyntheticSampleSpec(
                     sample_code=sample_code,
-                    station_code=ems_id or "ST-BC-UNK",
-                    health_region=region,
+                    station_code=ems_id or NOT_STATED,
+                    health_region=col("HEALTH_REGION") or NOT_STATED,
                     matrix=matrix,
                     priority="standard",
-                    sla_hours=Decimal(48),
+                    sla_hours=None,
                     collected_at=collected,
-                    received_at=received,
-                    analyzed_at=analyzed,
-                    reviewed_at=reviewed,
-                    released_at=released,
+                    received_at=None,
+                    analyzed_at=None,
+                    reviewed_at=None,
+                    released_at=None,
                     rerun_count=0,
                 )
+
+            lor_raw = _lor_in_result_unit(col("METHOD_DETECTION_LIMIT"), col("MDL_UNIT"), unit)
+            if non_detect and result and not result.startswith("<"):
+                result = f"<{result}"
 
             raw_rows.append(
                 RawResultRow(
@@ -152,123 +133,22 @@ def load_bc_ems_csv(
                     station_code=ems_id or None,
                     sample_code=sample_code or None,
                     matrix=matrix,
-                    analyte_raw=analyte_code or None,
-                    result_raw=result_raw or None,
-                    qualifier_raw=qualifier_raw or None,
+                    analyte_raw=BC_EMS_PARAMETER_MAP.get(param_raw.lower(), param_raw) or None,
+                    result_raw=result or None,
+                    qualifier_raw=("<LOR" if non_detect else letter) or None,
                     lor_raw=lor_raw or None,
-                    unit_raw=unit_raw or None,
-                    collected_at_raw=col_raw or None,
-                    method_raw=method_raw,
-                    batch_code=batch_code,
+                    unit_raw=unit or None,
+                    collected_at_raw=col("COLLECTION_START") or None,
+                    method_raw=col("ANALYTICAL_METHOD") or None,
+                    batch_code=None,
                 )
             )
-
-    batches = (
-        SyntheticBatchSpec(
-            batch_code="BC-EMS-BATCH-ICPMS",
-            instrument_type="ICP-MS",
-            method_code="EPA-200.8",
-            analyst_role="lab_analyst",
-            run_started_at=fallback_dt,
-            run_completed_at=fallback_dt + timedelta(hours=4),
-            qc_status="pass",
-            qc_notes="Synthetic QC overlay for BC EMS/EnMoDs CSV import",
-        ),
-        SyntheticBatchSpec(
-            batch_code="BC-EMS-BATCH-ICPOES",
-            instrument_type="ICP-OES",
-            method_code="EPA-200.7",
-            analyst_role="lab_analyst",
-            run_started_at=fallback_dt,
-            run_completed_at=fallback_dt + timedelta(hours=4),
-            qc_status="pass",
-            qc_notes="Synthetic QC overlay for BC EMS/EnMoDs CSV import",
-        ),
-        SyntheticBatchSpec(
-            batch_code="BC-EMS-BATCH-IC",
-            instrument_type="ION-CHROMATOGRAPHY",
-            method_code="EPA-300.0",
-            analyst_role="lab_analyst",
-            run_started_at=fallback_dt,
-            run_completed_at=fallback_dt + timedelta(hours=4),
-            qc_status="pass",
-            qc_notes="Synthetic QC overlay for BC EMS/EnMoDs CSV import",
-        ),
-    )
-
-    # Minimal synthetic QC overlay for the imported batches
-    qc_controls: list[SyntheticQcSpec] = []
-    for cfg in ANALYTE_CONFIG:
-        code = str(cfg["code"])
-        unit = str(cfg["unit"])
-        lor = Decimal(str(cfg["base_lor"]))
-        bcode = {
-            "ICP-MS": "BC-EMS-BATCH-ICPMS",
-            "ICP-OES": "BC-EMS-BATCH-ICPOES",
-            "ION-CHROMATOGRAPHY": "BC-EMS-BATCH-IC",
-        }[str(cfg["instrument"])]
-        ev_b = evaluate_blank((lor * Decimal("0.2")).quantize(Decimal("0.000001")), lor)
-        ev_r = evaluate_recovery(
-            (lor * Decimal(10)).quantize(Decimal("0.000001")),
-            (lor * Decimal("10.2")).quantize(Decimal("0.000001")),
-        )
-        ev_d = evaluate_duplicate(
-            (lor * Decimal(12)).quantize(Decimal("0.000001")),
-            (lor * Decimal("12.6")).quantize(Decimal("0.000001")),
-            lor,
-        )
-        qc_controls.extend(
-            [
-                SyntheticQcSpec(
-                    batch_code=bcode,
-                    control_type="blank",
-                    analyte_code=code,
-                    expected_value=Decimal(0),
-                    measured_value=(lor * Decimal("0.2")).quantize(Decimal("0.000001")),
-                    duplicate_value=None,
-                    lor_value=lor,
-                    unit=unit,
-                    recovery_pct=None,
-                    rpd_pct=None,
-                    evaluation_basis=ev_b.evaluation_basis,
-                    passed=ev_b.passed,
-                ),
-                SyntheticQcSpec(
-                    batch_code=bcode,
-                    control_type="lcs",
-                    analyte_code=code,
-                    expected_value=(lor * Decimal(10)).quantize(Decimal("0.000001")),
-                    measured_value=(lor * Decimal("10.2")).quantize(Decimal("0.000001")),
-                    duplicate_value=None,
-                    lor_value=lor,
-                    unit=unit,
-                    recovery_pct=ev_r.recovery_pct,
-                    rpd_pct=None,
-                    evaluation_basis=ev_r.evaluation_basis,
-                    passed=ev_r.passed,
-                ),
-                SyntheticQcSpec(
-                    batch_code=bcode,
-                    control_type="lab_duplicate",
-                    analyte_code=code,
-                    expected_value=None,
-                    measured_value=(lor * Decimal(12)).quantize(Decimal("0.000001")),
-                    duplicate_value=(lor * Decimal("12.6")).quantize(Decimal("0.000001")),
-                    lor_value=lor,
-                    unit=unit,
-                    recovery_pct=None,
-                    rpd_pct=ev_d.rpd_pct,
-                    evaluation_basis=ev_d.evaluation_basis,
-                    passed=ev_d.passed,
-                ),
-            ]
-        )
 
     return SyntheticDataset(
         source_name=source_name,
         source_license=source_license,
-        batches=batches,
-        qc_controls=tuple(qc_controls),
+        batches=(),
+        qc_controls=(),
         samples=tuple(samples_by_code.values()),
         raw_rows=tuple(raw_rows),
     )
