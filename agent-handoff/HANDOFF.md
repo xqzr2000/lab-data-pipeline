@@ -1,6 +1,6 @@
 # Current Handoff · lab-data-pipeline
 
-**Updated:** 2026-12-26, by Claude. Code checked at commit `8a01017`.
+**Updated:** 2026-12-26. Code checked at commit `8a01017`.
 **Who has it now:** nobody. The next task is free to take.
 
 How we hand over is in [`AGENTS.md`](../AGENTS.md#handing-over-between-claude-and-antigravity). Replace this file in place; don't add a log to it.
