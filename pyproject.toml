@@ -1,7 +1,7 @@
 [project]
 name = "lab-data-pipeline"
 version = "0.0.1"
-description = "An analytical testing lab's data system, rebuilt on synthetic data"
+description = "Public-health and analytical-lab data pipeline in Python and PostgreSQL (public open data + synthetic QC & operational analytics)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

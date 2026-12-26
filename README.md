@@ -91,7 +91,10 @@ flowchart LR
 
 ```text
 lab-data-pipeline/
+├── AGENTS.md               # lean working rules & honest "Who We Are"
 ├── README.md               # this plan, later the project story
+├── agent-handoff/
+│   └── HANDOFF.md          # current stage, last verified checks, next task
 ├── docs/
 │   ├── health-authority-plan.md # 2027 Health Authority direction and execution sequence
 │   ├── raw-data.md         # Part A
@@ -100,11 +103,11 @@ lab-data-pipeline/
 │   ├── decisions.md        # why it was designed this way
 │   └── glossary.md         # LOR, RPD, CCV, LCS, MS/MSD… for non-chemists
 ├── db/
-│   └── schema.sql          # LIMS-like schema, loaded when Postgres starts
+│   └── schema.sql          # raw / validated / reporting PostgreSQL schemas & BI views
 ├── src/labpipe/
-│   ├── synth/              # synthetic batch-QC and imperfection generator
-│   ├── pipeline/           # ingest public data + parse exports → validate → load
-│   ├── analysis/           # peak selection, calibration, QC, flag and LOR rules
+│   ├── synth/              # synthetic batch-QC, timestamps, and imperfection generator
+│   ├── pipeline/           # ingest public data + parse exports → validate → load/quarantine
+│   ├── analysis/           # batch QC, duplicate + LOR adequacy rules, exceedances
 │   ├── report/             # decision-support and compliance report
 │   └── ml/                 # v2, new work
 ├── notebooks/              # companion walkthrough notebook
@@ -122,19 +125,25 @@ v1–v3 align with real Metro Vancouver health-authority expectations.
 
 **v0, the frame:** this structure, tooling, Postgres in Codespaces, one passing test.
 
-**v1, public data + LIMS/QC pipeline:**
+**v1, public data + LIMS/QC pipeline + lab operational analytics:**
 
-1. Verify and ingest 100% public, license-cleared Canadian/BC monitoring data and published
-   regulatory guidelines (e.g., Health Canada drinking water, BC CSR / water quality).
-2. Schema: samples, requested analyses and LORs, guidelines, batches, QC samples, results,
-   qualifiers (`<LOR`, flags), review decisions, and audit trail.
-3. `synth`: synthetic batch-QC layer (calibration checks, blanks, LCS, MS/MSD, lab duplicates,
-   drift, interference, transcription mismatches, and noisy reviewer flags).
-4. `pipeline`: ingest/parse → validate → load.
-5. `analysis`: batch QC, duplicate rule (RPD vs. LOR), per-cell LOR adequacy, and exceedances.
-6. `report`: auditable compliance and decision-support report + companion walkthrough notebook.
-
-**v1.x:** additional instrument/method patterns (e.g., LC-MS/MS, ICP-MS) as needed.
+1. **Schema & BI views (`db/schema.sql`):** three PostgreSQL schemas (`raw`, `validated`,
+   `reporting`) covering ingest lineage, published guidelines, batches, QC controls, samples with
+   lifecycle timestamps & SLA targets, analytical results (`<LOR` flags, shifting LORs), a
+   quarantine/exception queue, an audit log, and BI-ready views for compliance (with small-cell
+   suppression flags), QC/quarantine backlogs, lab turnaround time (TAT)/SLA, and rerun bottleneck
+   attribution.
+2. **Public data + guidelines (`pipeline/`):** verify and ingest 100% public, license-cleared
+   Canadian/BC water-quality monitoring data (Open Government Licence – BC EMS/EnMoDs) and
+   published Health Canada *Guidelines for Canadian Drinking Water Quality* thresholds.
+3. **Synthetic QC & lab operations (`synth/`):** generate realistic batch QC (blanks, ICV/CCV,
+   LCS, MS/MSD, lab duplicates), dilution-driven LOR shifts, drift, transcription mismatches,
+   noisy reviewer flags, and realistic turnaround/rerun timestamps. *(Raw GC-MS chromatogram /
+   peak-picking simulation is intentionally deferred out of v1.)*
+4. **Validation & analysis (`pipeline/`, `analysis/`):** parse → validate → load/quarantine; apply
+   batch QC, duplicate rule (RPD vs. LOR), per-cell LOR adequacy, and exceedances.
+5. **Reporting (`report/`):** auditable compliance and operational decision-support report +
+   companion walkthrough notebook.
 
 **v2, regulated ML & governance** (pick one first):
 
@@ -146,18 +155,16 @@ v1–v3 align with real Metro Vancouver health-authority expectations.
 **v3, audited SQL agent bridge:**
 
 - Connect `Russells_BaseAgent` (Jack's read-only SQL MCP analyst) to answer verifiable, logged
-  decision-support questions over the public database.
+  decision-support questions over the `reporting` views.
 
 ### Open questions
 
-- [ ] Which public Canadian/BC open dataset(s) and guideline sets (e.g. BC EMS water quality,
-      Health Canada drinking water, BC CSR, CCME) best anchor v1?
+- [ ] Which exact BC EMS/EnMoDs open-data slice and analyte subset (e.g., Arsenic, Lead,
+      Manganese, Copper, Nitrate, Turbidity) best anchor v1 offline fixtures and live download?
 - [ ] What specific SQL/BI/governance skills show up most in `russells-scout`'s BC Health Authority
       Phase 5 requirements report?
-- [ ] Interference removal: which techniques go in (collision/reaction cell, chemical
-      pretreatment, cleanup…)?
+- [ ] Should v1 include a lightweight marimo dashboard alongside SQL views and the compliance report?
 - [ ] Which decisions should stay strictly rule-based versus assisted by ML triage?
-- [ ] What privacy checklist must pass before flipping this repository from private to public?
 
 ---
 
