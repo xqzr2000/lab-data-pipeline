@@ -50,9 +50,13 @@ The [roadmap](docs/roadmap.md) has the full plan.
 
 This project showcases my data experience from working in analytical labs. I built it in collaboration
 with a team of agents: Claude, Codex and Antigravity. I set the direction and make the lab and data
-decisions, and the agents write most of the code. For my own coding, see my study notebooks:
-[math for data science](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4DS_Notes_Done.ipynb) and
-[math for machine learning](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4ML_Notes_Done.ipynb).
+decisions, and the agents write most of the code. That way coding doesn't hold the project up, and my
+time goes into understanding the work and being able to explain it.
+
+I practise coding separately, by hand. My study notebooks
+([math for data science](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4DS_Notes_Done.ipynb),
+[math for machine learning](https://github.com/xqzr2000/Russell-Study-ML/blob/main/Math4ML_Notes_Done.ipynb)) hold code I wrote, had reviewed, corrected,
+and explained in my own words.
 
 Everything here comes from public methods, public guidelines and synthetic data, with no proprietary
 or confidential material. More about me is on [my GitHub homepage](https://github.com/xqzr2000).
