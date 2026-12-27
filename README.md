@@ -4,7 +4,7 @@ A Python and PostgreSQL pipeline that takes raw water-test results from instrume
 turnaround report. It checks each result, sets problems aside with a reason, and keeps a record of
 what was decided and why.
 
-We are also planning a log-in pipeline that starts from client inquiry to container shipping, to the final test tube ready for the instruments.
+The full [roadmap](docs/roadmap.md) covers three steps from sample intake to final report—metals and nitrate in drinking water in detail, with upstream quoting/sampling and organics outlined.
 
 **Start here:** [walkthrough notebook](notebooks/01_v1_walkthrough.ipynb) ·
 [design decisions](docs/decisions.md) · [architecture](docs/architecture.md) ·
