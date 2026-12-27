@@ -33,3 +33,4 @@ The two share no chat memory. If it isn't in this repo, the other one doesn't kn
 3. **Verify before claiming done.** Run `uv run pytest` (with live PostgreSQL via `DATABASE_URL` whenever SQL or schema changes) and `uv run ruff check .` (the same as CI, notebooks included). Report exact commands, pass/fail counts, and anything left unverified.
 4. **Keep it lean and inspectable.** One small milestone per PR. Label clearly what is public open data, what is synthetic, and what is still planned.
 5. **Update handoff in place.** When a milestone changes project status, update [`agent-handoff/HANDOFF.md`](agent-handoff/HANDOFF.md) in the same PR.
+6. **No em-dashes in writing.** Never use em-dashes (`—`) in docs, READMEs, PRs, commits, or handoffs. Use colons (`:`), periods, or commas instead.
